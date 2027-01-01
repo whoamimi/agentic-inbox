@@ -5,17 +5,20 @@
 import {
 	Button,
 	Dialog,
-	Empty,
 	Input,
 	Loader,
 	Select,
 	Text,
 	useKumoToastManager,
 } from "@cloudflare/kumo";
-import { EnvelopeIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Link as RouterLink } from "react-router";
+import AgentGrid from "~/components/agents/AgentGrid";
+import AgentSheets from "~/components/agents/AgentSheets";
+import NoAgents from "~/components/agents/NoAgents";
+import MobileTabs from "~/components/MobileTabs";
+import { useIsDesktop } from "~/hooks/useIsDesktop";
+import { useUIStore } from "~/hooks/useUIStore";
 import api from "~/services/api";
 import {
 	useCreateMailbox,
@@ -25,11 +28,13 @@ import {
 import { queryKeys } from "~/queries/keys";
 
 export function meta() {
-	return [{ title: "Agentic Inbox" }];
+	return [{ title: "Agents · Mimeus" }];
 }
 
 export default function HomeRoute() {
 	const toastManager = useKumoToastManager();
+	const isDesktop = useIsDesktop();
+	const { currentMailboxId, setCurrentMailbox } = useUIStore();
 	const { data: mailboxes = [], refetch: refetchMailboxes, isFetched: mailboxesFetched } = useMailboxes();
 	const createMailbox = useCreateMailbox();
 	const deleteMailbox = useDeleteMailbox();
@@ -101,12 +106,12 @@ export default function HomeRoute() {
 		setIsCreating(true);
 		try {
 			await createMailbox.mutateAsync({ email, name });
-			toastManager.add({ title: "Mailbox created successfully!" });
+			toastManager.add({ title: "Agent created" });
 			setIsCreateOpen(false);
 			setNewPrefix("");
 			setNewName("");
 		} catch (err: unknown) {
-			const message = (err instanceof Error ? err.message : null) || "Failed to create mailbox";
+			const message = (err instanceof Error ? err.message : null) || "Could not create the agent";
 			setCreateError(message);
 		} finally {
 			setIsCreating(false);
@@ -118,11 +123,11 @@ export default function HomeRoute() {
 		setIsDeleting(true);
 		try {
 			await deleteMailbox.mutateAsync(mailboxToDelete.id);
-			toastManager.add({ title: "Mailbox deleted" });
+			toastManager.add({ title: "Agent deleted" });
 			setIsDeleteOpen(false);
 			setMailboxToDelete(null);
 		} catch {
-			toastManager.add({ title: "Failed to delete mailbox", variant: "error" });
+			toastManager.add({ title: "Could not delete the agent", variant: "error" });
 		} finally {
 			setIsDeleting(false);
 		}
@@ -137,114 +142,50 @@ export default function HomeRoute() {
 			}))
 		: mailboxes;
 
-	const isLoading = !configData;
+	const isLoading = !configData || !mailboxesFetched;
+
+	const selected =
+		accounts.find((a) => a.id === currentMailboxId) ?? accounts[0];
+
+	const askToDelete = (account: { id: string; email: string }) => {
+		setMailboxToDelete({ id: account.id, email: account.email });
+		setIsDeleteOpen(true);
+	};
 
 	return (
-		<div className="min-h-screen bg-kumo-recessed">
-			<div className="mx-auto max-w-2xl px-4 py-8 md:px-6 md:py-16">
-				<div className="mb-8">
-					<div className="flex items-center justify-between">
-						<h1 className="text-2xl font-bold text-kumo-default">Mailboxes</h1>
-						{!isConfigured && (
-							<Button
-								variant="primary"
-								icon={<PlusIcon size={16} />}
-								onClick={() => setIsCreateOpen(true)}
-							>
-								New Mailbox
-							</Button>
-						)}
-					</div>
-					{domains.length > 0 && (
-						<p className="text-sm text-kumo-subtle mt-1">
-							{domains.join(", ")}
-						</p>
-					)}
+		<div className="flex h-dvh flex-col bg-kumo-recessed">
+			{isDesktop === null || isLoading ? (
+				<div className="flex flex-1 items-center justify-center">
+					<Loader size="lg" />
 				</div>
-
-				{isLoading ? (
-					<div className="flex justify-center py-20">
-						<Loader size="lg" />
-					</div>
-				) : accounts.length > 0 ? (
-					<div className="rounded-xl border border-kumo-line bg-kumo-base overflow-hidden">
-						{accounts.map((account, idx) => (
-							<RouterLink
-								key={account.id}
-								to={`/mailbox/${account.id}`}
-								className={`group flex items-center gap-4 px-5 py-4 no-underline transition-colors hover:bg-kumo-tint ${
-									idx > 0 ? "border-t border-kumo-line" : ""
-								}`}
-							>
-								<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-kumo-fill text-sm font-bold text-kumo-default">
-									{account.name.charAt(0).toUpperCase()}
-								</div>
-								<div className="min-w-0 flex-1">
-									<div className="text-sm font-medium text-kumo-default truncate">
-										{account.name}
-									</div>
-									<div className="text-sm text-kumo-subtle">
-										{account.email}
-									</div>
-								</div>
-								{!isConfigured && (
-									<Button
-										variant="ghost"
-										size="sm"
-										shape="square"
-										icon={<TrashIcon size={16} />}
-										aria-label={`Delete mailbox ${account.email}`}
-										onClick={(e) => {
-											e.preventDefault();
-											e.stopPropagation();
-											setMailboxToDelete({
-												id: account.id,
-												email: account.email,
-											});
-											setIsDeleteOpen(true);
-										}}
-									/>
-								)}
-							</RouterLink>
-						))}
-					</div>
-				) : (
-					<div className="rounded-xl border border-kumo-line bg-kumo-base py-16 px-6">
-						<div className="flex flex-col items-center text-center">
-							<div className="mb-4">
-								<EnvelopeIcon
-									size={48}
-									weight="thin"
-									className="text-kumo-subtle"
-								/>
-							</div>
-							<h3 className="text-base font-semibold text-kumo-default mb-1.5">
-								No mailboxes yet
-							</h3>
-							<p className="text-sm text-kumo-subtle max-w-sm mb-5">
-								{isConfigured
-									? "Your email routing is configured but no mailboxes have been created yet. They will appear here automatically."
-									: "Create a mailbox to start sending and receiving emails with your domain."}
-							</p>
-							{!isConfigured && (
-								<Button
-									variant="primary"
-									icon={<PlusIcon size={16} />}
-									onClick={() => setIsCreateOpen(true)}
-								>
-									Create Mailbox
-								</Button>
-							)}
-						</div>
-					</div>
-				)}
-			</div>
+			) : accounts.length === 0 ? (
+				<NoAgents
+					isConfigured={isConfigured}
+					onCreate={() => setIsCreateOpen(true)}
+				/>
+			) : isDesktop ? (
+				<AgentGrid
+					accounts={accounts}
+					domains={domains}
+					onCreate={isConfigured ? undefined : () => setIsCreateOpen(true)}
+					onDelete={isConfigured ? undefined : askToDelete}
+				/>
+			) : (
+				<AgentSheets
+					accounts={accounts}
+					selected={selected}
+					onSelect={setCurrentMailbox}
+					onCreate={isConfigured ? undefined : () => setIsCreateOpen(true)}
+					onDelete={isConfigured ? undefined : askToDelete}
+				/>
+			)}
+			{isDesktop === false && <MobileTabs mailboxId={selected?.id} />}
 
 			{/* Create Dialog */}
 			<Dialog.Root open={isCreateOpen} onOpenChange={setIsCreateOpen}>
 				<Dialog size="sm" className="p-6">
 					<Dialog.Title className="text-base font-semibold mb-5">
-						Create New Mailbox
+						New agent
 					</Dialog.Title>
 					<form onSubmit={handleCreate} className="space-y-4">
 						{createError && (
@@ -254,22 +195,23 @@ export default function HomeRoute() {
 						)}
 						<div>
 							<span className="text-sm font-medium text-kumo-default mb-1.5 block">
-								Email Address
+								Email address
 							</span>
 							<div className="flex items-center gap-2">
-								<div className="flex-1">
+								<div className="min-w-0 flex-1">
 									<Input
+										className="w-full"
 										aria-label="Address prefix"
-										placeholder="info"
-										size="sm"
+										placeholder="invoices"
+										autoCapitalize="none"
 										value={newPrefix}
 										onChange={(e) => setNewPrefix(e.target.value)}
 										required
 									/>
 								</div>
-								<span className="text-sm text-kumo-subtle">@</span>
+								<span className="text-base text-kumo-subtle">@</span>
 								{domains.length > 1 ? (
-									<div className="flex-1">
+									<div className="min-w-0 flex-1">
 							<Select
 								aria-label="Domain"
 								value={selectedDomain}
@@ -285,15 +227,15 @@ export default function HomeRoute() {
 										</Select>
 									</div>
 								) : (
-									<span className="text-sm text-kumo-subtle">
+									<span className="min-w-0 break-all text-base text-kumo-subtle">
 										{selectedDomain || "no domain"}
 									</span>
 								)}
 							</div>
 						</div>
 						<Input
-							label="Display Name (optional)"
-							placeholder="Info"
+							label="Name (optional)"
+							placeholder="Invoice assistant"
 							size="sm"
 							value={newName}
 							onChange={(e) => setNewName(e.target.value)}
@@ -309,7 +251,6 @@ export default function HomeRoute() {
 							<Button
 								type="submit"
 								variant="primary"
-								size="sm"
 								loading={isCreating}
 								disabled={!selectedDomain}
 							>
@@ -330,7 +271,7 @@ export default function HomeRoute() {
 			>
 				<Dialog size="sm" className="p-6">
 					<Dialog.Title className="text-base font-semibold mb-2">
-						Delete Mailbox
+						Delete agent
 					</Dialog.Title>
 					<Dialog.Description className="text-kumo-subtle text-sm mb-5">
 						Are you sure you want to delete{" "}

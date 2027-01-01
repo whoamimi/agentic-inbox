@@ -3,14 +3,16 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useKumoToastManager } from "@cloudflare/kumo";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { Folders } from "shared/folders";
+import { ClearanceActions, ClearanceChecks, getDraftChecks } from "~/components/email-panel/Clearance";
 import EmailPanelDialogs from "~/components/email-panel/EmailPanelDialogs";
-import EmailPanelHeader from "~/components/email-panel/EmailPanelHeader";
 import EmailPanelToolbar from "~/components/email-panel/EmailPanelToolbar";
-import SingleMessageView from "~/components/email-panel/SingleMessageView";
 import ThreadMessage from "~/components/email-panel/ThreadMessage";
+import { Sheet, Sheets, toggleSheet } from "~/components/Sheets";
+import StatusMark from "~/components/StatusMark";
+import { useIsDesktop } from "~/hooks/useIsDesktop";
 import { splitEmailList, toEmailListValue } from "~/lib/utils";
 import api from "~/services/api";
 import { useDeleteEmail, useEmail, useMoveEmail, useReplyToEmail, useSendEmail, useThreadReplies, useUpdateEmail } from "~/queries/emails";
@@ -21,7 +23,7 @@ import type { Email, Folder, Mailbox } from "~/types";
 
 function EmailPanelSkeleton() {
 	return (
-		<div className="animate-pulse p-5 space-y-4">
+		<div className="motion-safe:animate-pulse p-7 space-y-4">
 			<div className="h-5 w-2/3 rounded bg-kumo-fill" />
 			<div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-kumo-fill" /><div className="space-y-2 flex-1"><div className="h-3 w-40 rounded bg-kumo-fill" /><div className="h-2.5 w-24 rounded bg-kumo-fill" /></div></div>
 			<div className="space-y-2 pt-4"><div className="h-2.5 w-full rounded bg-kumo-fill" /><div className="h-2.5 w-5/6 rounded bg-kumo-fill" /><div className="h-2.5 w-4/6 rounded bg-kumo-fill" /><div className="h-2.5 w-3/4 rounded bg-kumo-fill" /></div>
@@ -48,9 +50,12 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const toastManager = useKumoToastManager();
 	const [isSending, setIsSending] = useState(false);
 	const [sourceViewEmail, setSourceViewEmail] = useState<Email | null>(null);
-	const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set());
+	// Messages the person opened or closed; the rest follow isOpenByDefault
+	const [expandedById, setExpandedById] = useState<Record<string, boolean>>({});
 	const [previewImage, setPreviewImage] = useState<{ url: string; filename: string } | null>(null);
 	const isDraftFolder = folder === Folders.DRAFT;
+	const isDesktop = useIsDesktop();
+	const clearanceRef = useRef<HTMLElement>(null);
 
 	const threadReplies = useMemo(() => {
 		if (!threadRepliesRaw || !email) return [];
@@ -61,13 +66,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		if (!email) return [];
 		return [email, ...threadReplies].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 	}, [email, threadReplies]);
-
-	// Reset expanded state only when the selected email changes, not on every refetch.
-	// Using allMessages as a dependency would reset user expand/collapse state on background refetches.
-	const currentEmailId = email?.id;
-	useEffect(() => { if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id])); }, [currentEmailId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-	const toggleExpand = (msgId: string) => { setExpandedMessages((prev) => { const next = new Set(prev); if (next.has(msgId)) next.delete(msgId); else next.add(msgId); return next; }); };
 
 	const draftMessageIds = useMemo(() => {
 		const ids = new Set<string>();
@@ -129,7 +127,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			};
 			if (originalEmail) await replyMut.mutateAsync({ mailboxId, emailId: originalEmail.id, email: emailData }); else await sendEmailMut.mutateAsync({ mailboxId, email: emailData });
 			await deleteEmailMut.mutateAsync({ mailboxId, id: target.id });
-			toastManager.add({ title: "Email sent!" });
+			toastManager.add({ title: "Email sent" });
 			if (isDraftFolder) closePanel();
 		} catch (err) {
 			const message = (err instanceof Error ? err.message : null) || "Failed to send email.";
@@ -137,92 +135,196 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		} finally { setIsSending(false); }
 	};
 
-	const hasThread = allMessages.length > 1;
+	const mailboxEmail = currentMailbox?.email ?? mailboxId ?? "";
+	const isOpenedDraft = draftMessageIds.has(email.id);
+	// The draft up for approval: the one opened, or the newest in the thread
+	const draft = isOpenedDraft
+		? email
+		: allMessages.find((msg) => draftMessageIds.has(msg.id));
+	const checks = draft && getDraftChecks(draft, allMessages, mailboxEmail);
+	const clearanceActions = draft && (
+		<ClearanceActions
+			isSending={isSending}
+			canSend={splitEmailList(draft.recipient).length > 0}
+			onSend={() => handleSendDraft(draft)}
+			onEdit={() => handleEditDraft(draft)}
+			onDiscard={() => handleDeleteDraft(draft)}
+		/>
+	);
+	const previewImageAt = (url: string, filename: string) =>
+		setPreviewImage({ url, filename });
+
+	const toolbar = (
+		<EmailPanelToolbar
+			email={email}
+			isDesktop={!!isDesktop}
+			isDraft={isOpenedDraft}
+			moveToFolders={moveToFolders}
+			onBack={closePanel}
+			onReply={() =>
+				startCompose({ mode: "reply", originalEmail: lastReceivedMessage })
+			}
+			onReplyAll={() =>
+				startCompose({ mode: "reply-all", originalEmail: lastReceivedMessage })
+			}
+			onForward={() => startCompose({ mode: "forward", originalEmail: email })}
+			onToggleStar={toggleStar}
+			onToggleRead={() => {
+				if (mailboxId) {
+					updateEmail.mutate({
+						mailboxId,
+						id: email.id,
+						data: { read: !email.read },
+					});
+				}
+			}}
+			onMove={handleMove}
+			onViewSource={() => setSourceViewEmail(email)}
+			onDelete={handleDelete}
+		/>
+	);
+
+	const dialogs = (
+		<EmailPanelDialogs
+			sourceViewEmail={sourceViewEmail}
+			previewImage={previewImage}
+			onCloseSource={() => setSourceViewEmail(null)}
+			onClosePreview={() => setPreviewImage(null)}
+		/>
+	);
+
+	// The newest message and the draft up for approval start open, so that
+	// nobody approves a reply they have not seen
+	const isOpenByDefault = (msg: Email) =>
+		msg.id === allMessages[0].id || msg.id === draft?.id;
+	const isExpanded = (msg: Email) =>
+		expandedById[msg.id] ?? isOpenByDefault(msg);
+	const toggleExpand = (msg: Email) =>
+		setExpandedById((prev) => ({ ...prev, [msg.id]: !isExpanded(msg) }));
+
+	const renderMessage = (msg: Email, isAlwaysOpen = false) => {
+		const isOtherDraft = draftMessageIds.has(msg.id) && msg.id !== draft?.id;
+		return (
+			<ThreadMessage
+				key={msg.id}
+				email={msg}
+				mailboxId={mailboxId}
+				mailboxEmail={mailboxEmail}
+				isDraft={draftMessageIds.has(msg.id)}
+				isSending={isOtherDraft && isSending}
+				isExpanded={isAlwaysOpen || isExpanded(msg)}
+				onToggleExpand={isAlwaysOpen ? undefined : () => toggleExpand(msg)}
+				onSendDraft={isOtherDraft ? () => handleSendDraft(msg) : undefined}
+				onEditDraft={isOtherDraft ? () => handleEditDraft(msg) : undefined}
+				onDeleteDraft={isOtherDraft ? () => handleDeleteDraft(msg) : undefined}
+				onViewSource={isAlwaysOpen ? undefined : () => setSourceViewEmail(msg)}
+				onPreviewImage={previewImageAt}
+			/>
+		);
+	};
+
+	if (!isDesktop) {
+		const others = allMessages.filter(
+			(msg) => msg.id !== email.id && msg.id !== draft?.id,
+		);
+		return (
+			<>
+				<Sheets>
+					<Sheet>
+						{toolbar}
+						<div className="flex flex-1 flex-col px-5 pb-6 pt-2">
+							<h1 className="text-[32px] font-medium leading-[1.1] tracking-[-0.035em] text-balance [overflow-wrap:anywhere]">
+								{email.subject || "(no subject)"}
+							</h1>
+							{draft && (
+								<button
+									type="button"
+									onClick={() => toggleSheet(clearanceRef.current)}
+									className="mt-5 flex min-h-14 items-center gap-3.5 rounded-2xl border-0 bg-[var(--night-notice)] px-4 text-left text-base font-semibold text-kumo-default"
+								>
+									<StatusMark status="needs-you" />
+									<span className="flex-1">
+										{isOpenedDraft
+											? "Waiting for your approval"
+											: "A draft reply is waiting for you"}
+									</span>
+								</button>
+							)}
+							<div className="pt-1">{renderMessage(email, true)}</div>
+						</div>
+					</Sheet>
+					{draft && checks && (
+						<Sheet
+							ref={clearanceRef}
+							title="Clearance needed"
+							meta={<StatusMark status="needs-you" className="size-[22px]" />}
+						>
+							<div className="flex flex-1 flex-col px-5 pb-5">
+								{!isOpenedDraft && renderMessage(draft, true)}
+								<ClearanceChecks checks={checks} className="flex-1" />
+								{clearanceActions}
+							</div>
+						</Sheet>
+					)}
+					{others.length > 0 && (
+						<Sheet title="In this conversation" meta={others.length}>
+							<div className="flex flex-col px-5 pb-5">
+								{others.map((msg) => renderMessage(msg))}
+							</div>
+						</Sheet>
+					)}
+				</Sheets>
+				{dialogs}
+			</>
+		);
+	}
 
 	return (
-		<div className="flex flex-col h-full">
-			<EmailPanelToolbar
-				email={email}
-				mailboxId={mailboxId}
-				isDraftFolder={isDraftFolder}
-				isSending={isSending}
-				moveToFolders={moveToFolders}
-				onBack={closePanel}
-				onSendDraft={() => handleSendDraft()}
-				onEditDraft={() => handleEditDraft()}
-				onReply={() =>
-					startCompose({ mode: "reply", originalEmail: lastReceivedMessage })
-				}
-				onReplyAll={() =>
-					startCompose({
-						mode: "reply-all",
-						originalEmail: lastReceivedMessage,
-					})
-				}
-				onForward={() => startCompose({ mode: "forward", originalEmail: email })}
-				onToggleStar={toggleStar}
-				onToggleRead={() => {
-					if (mailboxId) {
-						updateEmail.mutate({
-							mailboxId,
-							id: email.id,
-							data: { read: !email.read },
-						});
-					}
-				}}
-				onMove={handleMove}
-				onViewSource={() => setSourceViewEmail(email)}
-				onDelete={handleDelete}
-			/>
-
-			<EmailPanelHeader
-				subject={email.subject}
-				messageCount={allMessages.length}
-				showThreadCount={hasThread}
-			/>
-
-			<div className="flex-1 overflow-y-auto">
-				{hasThread ? (
-					allMessages.map((msg, idx) => {
-						const isDraft = draftMessageIds.has(msg.id);
-						return (
-							<ThreadMessage
-								key={msg.id}
-								email={msg}
-								mailboxId={mailboxId}
-								mailboxEmail={currentMailbox?.email}
-								isLast={idx === allMessages.length - 1}
-								isDraft={isDraft}
-								isSending={isDraft ? isSending : false}
-								isExpanded={expandedMessages.has(msg.id)}
-								onToggleExpand={() => toggleExpand(msg.id)}
-								onSendDraft={isDraft ? () => handleSendDraft(msg) : undefined}
-								onEditDraft={isDraft ? () => handleEditDraft(msg) : undefined}
-								onDeleteDraft={isDraft ? () => handleDeleteDraft(msg) : undefined}
-								onViewSource={() => setSourceViewEmail(msg)}
-								onPreviewImage={(url, filename) =>
-									setPreviewImage({ url, filename })
-								}
-							/>
-						);
-					})
-				) : (
-					<SingleMessageView
-						email={email}
-						mailboxId={mailboxId}
-						onPreviewImage={(url, filename) =>
-							setPreviewImage({ url, filename })
-						}
-					/>
+		<div className="@container flex h-full flex-col">
+			{draft && (
+				<div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-3 bg-[var(--night-notice)] px-7 py-4">
+					<StatusMark status="needs-you" />
+					<div className="min-w-[160px] flex-1">
+						<h2 className="text-base font-semibold">Clearance needed</h2>
+						<p className="text-sm text-kumo-strong">
+							{isOpenedDraft
+								? "This draft is waiting for your approval."
+								: "A draft reply is waiting for your approval."}
+						</p>
+					</div>
+					{clearanceActions}
+				</div>
+			)}
+			{toolbar}
+			<div className="flex min-h-0 flex-1 flex-col gap-x-10 overflow-y-auto px-7 pb-8 pt-4 @[760px]:flex-row">
+				<div className="min-w-0 flex-1">
+					<h1 className="text-[32px] font-medium leading-[1.12] tracking-[-0.035em] text-balance [overflow-wrap:anywhere]">
+						{email.subject || "(no subject)"}
+					</h1>
+					{allMessages.length > 1 && (
+						<p className="mt-2 text-base text-kumo-subtle">
+							{allMessages.length} messages in this conversation
+						</p>
+					)}
+					<div className="mt-3">
+						{allMessages.length > 1
+							? allMessages.map((msg) => renderMessage(msg))
+							: renderMessage(email, true)}
+					</div>
+				</div>
+				{checks && (
+					<aside
+						aria-label="Checks"
+						className="shrink-0 @[760px]:sticky @[760px]:top-0 @[760px]:w-[230px] @[760px]:self-start"
+					>
+						<h2 className="pb-3 text-[19px] font-semibold tracking-[-0.015em]">
+							Checks
+						</h2>
+						<ClearanceChecks checks={checks} />
+					</aside>
 				)}
 			</div>
-
-			<EmailPanelDialogs
-				sourceViewEmail={sourceViewEmail}
-				previewImage={previewImage}
-				onCloseSource={() => setSourceViewEmail(null)}
-				onClosePreview={() => setPreviewImage(null)}
-			/>
+			{dialogs}
 		</div>
 	);
 }

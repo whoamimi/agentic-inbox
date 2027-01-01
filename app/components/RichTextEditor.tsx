@@ -52,7 +52,7 @@ export default function RichTextEditor({
 		editorProps: {
 			attributes: {
 				class:
-					"prose prose-sm max-w-none focus:outline-none min-h-[180px] p-3 text-sm [&_blockquote]:border-l-2 [&_blockquote]:border-kumo-line [&_blockquote]:pl-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-r-sm",
+					"max-w-none focus:outline-none min-h-[180px] p-4 text-base leading-relaxed [&_a]:text-kumo-link [&_p]:mb-3 [&_blockquote]:border-l-2 [&_blockquote]:border-kumo-line [&_blockquote]:pl-3 [&_blockquote]:!text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-sm [&_blockquote]:rounded-r-sm",
 			},
 		},
 		onUpdate: ({ editor }) => {
@@ -63,6 +63,8 @@ export default function RichTextEditor({
 	useEffect(() => {
 		if (editor && !editor.isDestroyed && value !== editor.getHTML()) {
 			editor.commands.setContent(value);
+			// A new message starts at the recipient, not in the body
+			if (!value) return;
 			// Place cursor at the start of the document (above quoted text)
 			const rafId = requestAnimationFrame(() => {
 				if (!editor.isDestroyed) {
@@ -88,15 +90,14 @@ export default function RichTextEditor({
 	if (!editor) return null;
 
 	return (
-		<div className="rounded-lg border border-kumo-line overflow-hidden flex flex-col h-full">
+		<div className="flex h-full flex-col overflow-hidden rounded-2xl border border-solid border-kumo-line bg-kumo-control has-[.ProseMirror:focus-visible]:border-kumo-brand">
 			{/* Toolbar */}
-			<div className="flex flex-wrap items-center gap-0.5 bg-kumo-recessed px-2 py-1.5 border-b border-kumo-line shrink-0">
+			<div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-0 border-b border-solid border-kumo-line px-2 py-1.5 [scrollbar-width:none] max-lg:[&_button]:size-11 lg:flex-wrap">
 				{/* Text formatting */}
 				<Tooltip content="Bold" side="bottom" asChild>
 					<Button
 						variant={editor.isActive("bold") ? "secondary" : "ghost"}
 						shape="square"
-						size="sm"
 						icon={<TextBIcon size={16} />}
 						onClick={() => editor.chain().focus().toggleBold().run()}
 						aria-label="Bold"
@@ -106,7 +107,6 @@ export default function RichTextEditor({
 					<Button
 						variant={editor.isActive("italic") ? "secondary" : "ghost"}
 						shape="square"
-						size="sm"
 						icon={<TextItalicIcon size={16} />}
 						onClick={() => editor.chain().focus().toggleItalic().run()}
 						aria-label="Italic"
@@ -116,7 +116,6 @@ export default function RichTextEditor({
 					<Button
 						variant={editor.isActive("underline") ? "secondary" : "ghost"}
 						shape="square"
-						size="sm"
 						icon={<TextUnderlineIcon size={16} />}
 						onClick={() => editor.chain().focus().toggleUnderline().run()}
 						aria-label="Underline"
@@ -126,21 +125,19 @@ export default function RichTextEditor({
 					<Button
 						variant={editor.isActive("strike") ? "secondary" : "ghost"}
 						shape="square"
-						size="sm"
 						icon={<TextStrikethroughIcon size={16} />}
 						onClick={() => editor.chain().focus().toggleStrike().run()}
 						aria-label="Strikethrough"
 					/>
 				</Tooltip>
 
-				<div className="mx-1 h-5 w-px bg-kumo-fill" />
+				<div className="mx-1 h-5 w-px shrink-0 bg-kumo-fill" />
 
 				{/* Lists */}
 				<Tooltip content="Bullet list" side="bottom" asChild>
 					<Button
 						variant={editor.isActive("bulletList") ? "secondary" : "ghost"}
 						shape="square"
-						size="sm"
 						icon={<ListBulletsIcon size={16} />}
 						onClick={() => editor.chain().focus().toggleBulletList().run()}
 						aria-label="Bullet list"
@@ -150,21 +147,19 @@ export default function RichTextEditor({
 					<Button
 						variant={editor.isActive("orderedList") ? "secondary" : "ghost"}
 						shape="square"
-						size="sm"
 						icon={<ListNumbersIcon size={16} />}
 						onClick={() => editor.chain().focus().toggleOrderedList().run()}
 						aria-label="Numbered list"
 					/>
 				</Tooltip>
 
-				<div className="mx-1 h-5 w-px bg-kumo-fill" />
+				<div className="mx-1 h-5 w-px shrink-0 bg-kumo-fill" />
 
 				{/* Block formatting */}
 				<Tooltip content="Blockquote" side="bottom" asChild>
 					<Button
 						variant={editor.isActive("blockquote") ? "secondary" : "ghost"}
 						shape="square"
-						size="sm"
 						icon={<QuotesIcon size={16} />}
 						onClick={() => editor.chain().focus().toggleBlockquote().run()}
 						aria-label="Blockquote"
@@ -174,7 +169,6 @@ export default function RichTextEditor({
 					<Button
 						variant={editor.isActive("link") ? "secondary" : "ghost"}
 						shape="square"
-						size="sm"
 						icon={<LinkSimpleIcon size={16} />}
 						onClick={setLink}
 						aria-label="Link"
@@ -185,7 +179,6 @@ export default function RichTextEditor({
 						<Button
 							variant="ghost"
 							shape="square"
-							size="sm"
 							icon={<LinkBreakIcon size={16} />}
 							onClick={() => editor.chain().focus().unsetLink().run()}
 							aria-label="Remove link"
@@ -196,21 +189,19 @@ export default function RichTextEditor({
 					<Button
 						variant="ghost"
 						shape="square"
-						size="sm"
 						icon={<MinusIcon size={16} />}
 						onClick={() => editor.chain().focus().setHorizontalRule().run()}
 						aria-label="Horizontal rule"
 					/>
 				</Tooltip>
 
-				<div className="mx-1 h-5 w-px bg-kumo-fill" />
+				<div className="mx-1 h-5 w-px shrink-0 bg-kumo-fill" />
 
 				{/* Undo/Redo */}
 				<Tooltip content="Undo" side="bottom" asChild>
 					<Button
 						variant="ghost"
 						shape="square"
-						size="sm"
 						icon={<ArrowCounterClockwiseIcon size={16} />}
 						onClick={() => editor.chain().focus().undo().run()}
 						disabled={!editor.can().undo()}
@@ -221,7 +212,6 @@ export default function RichTextEditor({
 					<Button
 						variant="ghost"
 						shape="square"
-						size="sm"
 						icon={<ArrowClockwiseIcon size={16} />}
 						onClick={() => editor.chain().focus().redo().run()}
 						disabled={!editor.can().redo()}

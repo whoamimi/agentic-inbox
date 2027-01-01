@@ -2,7 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Badge, Button, Tooltip } from "@cloudflare/kumo";
+import { Button, Tooltip } from "@cloudflare/kumo";
 import {
 	CaretDownIcon,
 	CaretUpIcon,
@@ -11,25 +11,20 @@ import {
 	PencilSimpleIcon,
 	TrashIcon,
 } from "@phosphor-icons/react";
-import EmailAttachmentList from "~/components/EmailAttachmentList";
-import EmailIframe from "~/components/EmailIframe";
-import {
-	formatDetailDate,
-	formatShortDate,
-	rewriteInlineImages,
-	stripHtml,
-} from "~/lib/utils";
+import { formatDetailDate, formatShortDate, getSnippetText } from "~/lib/utils";
 import type { Email } from "~/types";
+import MessageBody from "./MessageBody";
+import Sender from "./Sender";
 
 interface ThreadMessageProps {
 	email: Email;
 	mailboxId?: string;
 	mailboxEmail?: string;
-	isLast: boolean;
 	isDraft?: boolean;
 	isSending?: boolean;
 	isExpanded: boolean;
-	onToggleExpand: () => void;
+	/** Leave out when the message is always open. */
+	onToggleExpand?: () => void;
 	onSendDraft?: () => void;
 	onEditDraft?: () => void;
 	onDeleteDraft?: () => void;
@@ -37,27 +32,10 @@ interface ThreadMessageProps {
 	onPreviewImage?: (url: string, filename: string) => void;
 }
 
-function Avatar({ isDraft, isSelf, sender }: { isDraft?: boolean; isSelf: boolean; sender: string }) {
-	return (
-		<div
-			className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-				isDraft
-					? "bg-kumo-fill text-kumo-subtle"
-					: isSelf
-						? "bg-kumo-brand text-kumo-inverse"
-						: "bg-kumo-fill text-kumo-default"
-			}`}
-		>
-			{isDraft ? "D" : sender.charAt(0).toUpperCase()}
-		</div>
-	);
-}
-
 export default function ThreadMessage({
 	email,
 	mailboxId,
 	mailboxEmail,
-	isLast,
 	isDraft,
 	isSending,
 	isExpanded,
@@ -68,153 +46,126 @@ export default function ThreadMessage({
 	onViewSource,
 	onPreviewImage,
 }: ThreadMessageProps) {
-	const isSelf = email.sender === mailboxEmail;
-	const containerClassName = `${!isLast ? "border-b border-kumo-line" : ""} ${isDraft ? "border-l-2 border-l-kumo-warning bg-kumo-warning/[0.02]" : ""}`;
-	const senderLabel = isDraft ? "Draft reply" : isSelf ? "You" : email.sender;
+	const isSelf =
+		isDraft || email.sender.toLowerCase() === mailboxEmail?.toLowerCase();
+	const senderLabel = isDraft ? "Draft" : isSelf ? "You" : email.sender;
 
 	if (!isExpanded) {
 		return (
-			<div className={containerClassName}>
-				<button
-					type="button"
-					onClick={onToggleExpand}
-					className="w-full flex items-center gap-3 px-4 py-3 hover:bg-kumo-tint rounded-lg text-left"
-				>
-					<Avatar isDraft={isDraft} isSelf={isSelf} sender={email.sender} />
-					<div className="flex-1 min-w-0">
-						<div className="flex items-center justify-between">
-							<span className="text-sm font-medium text-kumo-default truncate">
-								{senderLabel}
-							</span>
-							<span className="text-xs text-kumo-subtle shrink-0">
-								{formatDetailDate(email.date)}
-							</span>
-						</div>
-						<p className="text-xs text-kumo-subtle truncate">
-							{stripHtml(email.body || "").slice(0, 80)}
-						</p>
-					</div>
-					<CaretDownIcon size={14} className="text-kumo-subtle shrink-0" />
-				</button>
-			</div>
+			<button
+				type="button"
+				onClick={onToggleExpand}
+				aria-expanded={false}
+				className="flex min-h-[68px] w-full items-center gap-3.5 border-0 border-t border-solid border-kumo-line bg-transparent py-3 text-left"
+			>
+				<Sender address={isSelf ? mailboxId || email.sender : email.sender} isSelf={isSelf} />
+				<span className="min-w-0 flex-1">
+					<span className="flex items-center justify-between gap-3">
+						<span
+							className={`truncate text-[15px] font-semibold ${isDraft ? "text-kumo-link" : "text-kumo-default"}`}
+						>
+							{senderLabel}
+						</span>
+						<span className="shrink-0 text-sm text-kumo-subtle">
+							{formatShortDate(email.date)}
+						</span>
+					</span>
+					<span className="mt-0.5 block truncate text-sm text-kumo-subtle">
+						{getSnippetText(email.body?.slice(0, 2000), 120)}
+					</span>
+				</span>
+				<CaretDownIcon size={16} className="shrink-0 text-kumo-subtle" />
+			</button>
 		);
 	}
 
 	return (
-		<div className={`group/thread-msg ${containerClassName}`}>
-			<div className="px-4 py-4 md:px-6">
-				<div className="flex items-center justify-between gap-3 mb-3">
-					<div className="flex items-center gap-2.5 min-w-0">
-						<button
-							type="button"
-							onClick={onToggleExpand}
-							className="shrink-0"
-							aria-label="Collapse message"
-						>
-							<div className="cursor-pointer hover:ring-2 hover:ring-kumo-brand/30 transition-shadow rounded-full">
-								<Avatar isDraft={isDraft} isSelf={isSelf} sender={email.sender} />
-							</div>
-						</button>
-						<div className="min-w-0">
-							<div className="flex items-center gap-2">
-								<span className="text-sm font-medium text-kumo-default truncate">
-									{senderLabel}
-								</span>
-								{isDraft && <Badge variant="outline">Draft</Badge>}
-							</div>
-							<div className="text-xs text-kumo-subtle">To: {email.recipient}</div>
-						</div>
+		<article className="border-0 border-t border-solid border-kumo-line py-5 first:border-t-0">
+			<header className="mb-4 flex items-center gap-3.5">
+				<Sender address={isSelf ? mailboxId || email.sender : email.sender} isSelf={isSelf} />
+				<div className="min-w-0 flex-1">
+					<div
+						className={`truncate text-[15px] font-semibold max-lg:text-base ${isDraft ? "text-kumo-link" : ""}`}
+					>
+						{senderLabel}
 					</div>
-					<div className="flex items-center gap-1 shrink-0">
-						<span className="text-xs text-kumo-subtle">
-							{formatShortDate(email.date)}
+					<div className="truncate text-sm text-kumo-subtle max-lg:text-[15px]">
+						{/* On phones an open message shows one detail, so names fit */}
+						<span className={onToggleExpand || isSelf ? "" : "max-lg:hidden"}>
+							To {email.recipient || "no one yet"}
 						</span>
-						{onViewSource && (
-							<Tooltip content="View source" side="bottom" asChild>
-								<Button
-									variant="ghost"
-									shape="square"
-									size="sm"
-									icon={<CodeIcon size={14} />}
-									onClick={onViewSource}
-									aria-label="View source"
-									className="transition-opacity !h-6 !w-6"
-								/>
-							</Tooltip>
-						)}
-						<button
-							type="button"
-							onClick={onToggleExpand}
-							className="ml-1"
-							aria-label="Collapse message"
-						>
-							<CaretUpIcon
-								size={14}
-								className="text-kumo-subtle hover:text-kumo-default transition-colors"
-							/>
-						</button>
-					</div>
-				</div>
-
-				<div className="md:ml-[42px]">
-					<EmailIframe
-						body={rewriteInlineImages(
-							email.body || "",
-							mailboxId || "",
-							email.id,
-							email.attachments,
-						)}
-						autoSize
-					/>
-				</div>
-
-				{isDraft && (onSendDraft || onEditDraft || onDeleteDraft) && (
-					<div className="flex gap-2 mt-3 md:ml-[42px]">
-						{onSendDraft && (
-							<Button
-								variant="primary"
-								size="sm"
-								icon={<PaperPlaneTiltIcon size={14} />}
-								onClick={onSendDraft}
-								loading={isSending}
-								disabled={isSending}
-							>
-								{isSending ? "Sending..." : "Send"}
-							</Button>
-						)}
-						{onEditDraft && (
-							<Button
-								variant="secondary"
-								size="sm"
-								icon={<PencilSimpleIcon size={14} />}
-								onClick={onEditDraft}
-								disabled={isSending}
-							>
-								Edit
-							</Button>
-						)}
-						{onDeleteDraft && (
-							<Button
-								variant="ghost"
-								size="sm"
-								icon={<TrashIcon size={14} />}
-								onClick={onDeleteDraft}
-								disabled={isSending}
-							>
-								Discard
-							</Button>
+						{!onToggleExpand && !isSelf && (
+							<span className="lg:hidden">{formatDetailDate(email.date)}</span>
 						)}
 					</div>
+				</div>
+				<span
+					className={`shrink-0 text-sm text-kumo-subtle ${onToggleExpand ? "" : "max-lg:hidden"}`}
+				>
+					{onToggleExpand
+						? formatShortDate(email.date)
+						: formatDetailDate(email.date)}
+				</span>
+				{onViewSource && (
+					<Tooltip content="View source" side="bottom" asChild>
+						<Button
+							variant="ghost"
+							shape="square"
+							className="-ml-2 max-lg:size-11"
+							icon={<CodeIcon size={16} />}
+							onClick={onViewSource}
+							aria-label="View source"
+						/>
+					</Tooltip>
 				)}
+				{onToggleExpand && (
+					<Button
+						variant="ghost"
+						shape="square"
+						className="-ml-3 max-lg:size-11"
+						icon={<CaretUpIcon size={16} />}
+						onClick={onToggleExpand}
+						aria-expanded
+						aria-label="Collapse message"
+					/>
+				)}
+			</header>
 
-				<EmailAttachmentList
-					mailboxId={mailboxId}
-					emailId={email.id}
-					attachments={email.attachments}
-					onPreviewImage={onPreviewImage}
-					className="mt-3 md:ml-[42px]"
-				/>
-			</div>
-		</div>
+			<MessageBody
+				email={email}
+				mailboxId={mailboxId}
+				onPreviewImage={onPreviewImage}
+			/>
+
+			{onSendDraft && (
+				<div className="mt-4 flex gap-2">
+					<Button
+						variant="primary"
+						icon={<PaperPlaneTiltIcon size={16} />}
+						onClick={onSendDraft}
+						loading={isSending}
+						disabled={isSending}
+					>
+						{isSending ? "Sending..." : "Approve and send"}
+					</Button>
+					<Button
+						variant="ghost"
+						icon={<PencilSimpleIcon size={16} />}
+						onClick={onEditDraft}
+						disabled={isSending}
+					>
+						Edit
+					</Button>
+					<Button
+						variant="ghost"
+						icon={<TrashIcon size={16} />}
+						onClick={onDeleteDraft}
+						disabled={isSending}
+					>
+						Discard
+					</Button>
+				</div>
+			)}
+		</article>
 	);
 }

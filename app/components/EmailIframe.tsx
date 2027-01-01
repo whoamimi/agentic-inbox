@@ -3,13 +3,43 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import DOMPurify from "dompurify";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-interface EmailIframeProps {
-	body: string;
-	/** When true, iframe auto-sizes to content height instead of filling parent */
-	autoSize?: boolean;
+/**
+ * Mail that sets its own colors or layout was designed for a white page, so it
+ * keeps one. Everything else follows the app's dark theme. The app's own quote
+ * block carries a text color, which the dark style below replaces.
+ */
+function hasOwnDesign(html: string): boolean {
+	const markup = html.replace(/<blockquote\b[^>]*>/gi, "");
+	return (
+		/<(table|font|center)\b/i.test(markup) ||
+		/\sbgcolor\s*=/i.test(markup) ||
+		/\sstyle\s*=\s*(["'])(?:(?!\1).)*?(?<![\w-])(color|background(-color|-image)?)\s*:/i.test(
+			markup,
+		)
+	);
 }
+
+const LIGHT = {
+	scheme: "light",
+	ground: "#ffffff",
+	text: "#1a1a1a",
+	link: "#1f6fa8",
+	quote: "#6b7280",
+	rule: "#d1d5db",
+	code: "#f3f4f6",
+};
+
+const DARK = {
+	scheme: "dark",
+	ground: "transparent",
+	text: "#dde1e5",
+	link: "#4a96cf",
+	quote: "#aab3bc",
+	rule: "#39424b",
+	code: "#22282e",
+};
 
 /**
  * Renders email HTML inside a sandboxed iframe.
@@ -27,14 +57,14 @@ interface EmailIframeProps {
  * - A strict CSP meta tag blocks external resource loads inside the
  *   iframe as a defense-in-depth layer.
  */
-export default function EmailIframe({ body, autoSize }: EmailIframeProps) {
+export default function EmailIframe({ body }: { body: string }) {
 	const iframeRef = useRef<HTMLIFrameElement>(null);
-	const [height, setHeight] = useState(autoSize ? 100 : 0);
+	const [height, setHeight] = useState(100);
+	const isDesigned = useMemo(() => hasOwnDesign(body), [body]);
 
 	// Listen for height reports from the sandboxed iframe
 	const handleMessage = useCallback(
 		(event: MessageEvent) => {
-			if (!autoSize) return;
 			// Only accept messages from our own iframe
 			if (event.source !== iframeRef.current?.contentWindow) return;
 			if (
@@ -47,7 +77,7 @@ export default function EmailIframe({ body, autoSize }: EmailIframeProps) {
 				setHeight(event.data.height);
 			}
 		},
-		[autoSize],
+		[],
 	);
 
 	useEffect(() => {
@@ -66,23 +96,18 @@ export default function EmailIframe({ body, autoSize }: EmailIframeProps) {
 			FORCE_BODY: true,
 		});
 
-		const padding = autoSize ? "0" : "24px";
+		const theme = isDesigned ? LIGHT : DARK;
 
-		// Height-reporting script: sends body.scrollHeight to the parent.
-		// Runs inside the opaque-origin sandbox so it has zero access to
-		// the parent page — it can only postMessage.
-		const heightScript = autoSize
-			? `<script>
-				function reportHeight() {
-					var h = document.body.scrollHeight;
+		// Height-reporting script: sends the content height to the parent, and
+		// again whenever it changes (late images, rotation). Runs inside the
+		// opaque-origin sandbox so it has zero access to the parent page; it can
+		// only postMessage.
+		const heightScript = `<script>
+				new ResizeObserver(function () {
+					var h = Math.ceil(document.body.getBoundingClientRect().height);
 					if (h > 0) parent.postMessage({ __emailIframeHeight: true, height: h }, "*");
-				}
-				reportHeight();
-				setTimeout(reportHeight, 50);
-				setTimeout(reportHeight, 150);
-				setTimeout(reportHeight, 400);
-			<\/script>`
-			: "";
+				}).observe(document.body);
+			<\/script>`;
 
 		// Use srcdoc so the iframe is truly sandboxed (no same-origin access).
 		// We can't use doc.write() because that requires allow-same-origin.
@@ -95,55 +120,57 @@ export default function EmailIframe({ body, autoSize }: EmailIframeProps) {
 <style>
 * { box-sizing: border-box; }
 html {
-	background: #ffffff;
-	color-scheme: light;
+	background: ${theme.ground};
+	color-scheme: ${theme.scheme};
 }
 body {
 	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-	font-size: 14px;
+	font-size: 16px;
 	line-height: 1.6;
-	color: #1a1a1a;
-	background: #ffffff;
-	padding: ${padding};
+	color: ${theme.text};
+	padding: ${isDesigned ? "20px" : "0"};
 	margin: 0;
 	word-wrap: break-word;
 	overflow-wrap: break-word;
-	${autoSize ? "overflow: hidden;" : ""}
+	overflow-x: auto;
+	overflow-y: hidden;
 }
 [style*="position: fixed"], [style*="position:fixed"], [style*="position: absolute"], [style*="position:absolute"] {
 	position: relative !important;
 }
-a { color: #2563eb; }
+a { color: ${theme.link}; }
 img { max-width: 100%; height: auto; }
 blockquote {
-	border-left: 3px solid #d1d5db;
+	border-left: 2px solid ${theme.rule} !important;
 	padding-left: 1em;
 	margin-left: 0;
-	color: #6b7280;
+	color: ${theme.quote} !important;
 }
 pre {
-	background: #f3f4f6;
+	background: ${theme.code};
 	padding: 12px;
 	border-radius: 6px;
 	overflow-x: auto;
-	font-size: 13px;
+	font-size: 14px;
 }
 table { border-collapse: collapse; max-width: 100%; }
 td, th { padding: 4px 8px; }
-p { margin: 4px 0; }
+p { margin: 0 0 0.75em; }
+body > :last-child, body > p:last-of-type { margin-bottom: 0; }
 h1, h2, h3 { margin: 8px 0 4px; }
 ul, ol { padding-left: 20px; margin: 4px 0; }
 </style>
 </head>
 <body>${cleanBody}${heightScript}</body>
 </html>`;
-	}, [body, autoSize]);
+	}, [body, isDesigned]);
 
 	return (
 		<iframe
 			ref={iframeRef}
-			className="block w-full border-0"
-			style={autoSize ? { height: `${height}px` } : { height: "100%" }}
+			className={`block w-full border-0 ${isDesigned ? "rounded-xl bg-white" : ""}`}
+			// A frame with a different color scheme than the page is drawn opaque
+			style={{ height, colorScheme: isDesigned ? "light" : "dark" }}
 			sandbox="allow-scripts allow-popups allow-top-navigation-by-user-activation"
 			title="Email content"
 		/>

@@ -6,22 +6,28 @@ import { useEffect, useRef } from "react";
 import { Outlet, useParams } from "react-router";
 import AgentSidebar from "~/components/AgentSidebar";
 import ComposeEmail from "~/components/ComposeEmail";
-import Header from "~/components/Header";
+import MobileTabs from "~/components/MobileTabs";
 import Sidebar from "~/components/Sidebar";
-import { useMailbox } from "~/queries/mailboxes";
+import { useIsDesktop } from "~/hooks/useIsDesktop";
 import { useUIStore } from "~/hooks/useUIStore";
+import { useMailbox } from "~/queries/mailboxes";
+
+export function meta() {
+	return [{ title: "Mimeus" }];
+}
 
 export default function MailboxRoute() {
 	const { mailboxId } = useParams<{ mailboxId: string }>();
 	// Prefetch mailbox data for child components
 	useMailbox(mailboxId);
+	const isDesktop = useIsDesktop();
 	const prevMailboxIdRef = useRef<string | undefined>(undefined);
 	const {
-		isSidebarOpen,
-		closeSidebar,
 		isAgentPanelOpen,
+		isComposing,
 		closePanel,
 		closeComposeModal,
+		setCurrentMailbox,
 	} = useUIStore();
 
 	useEffect(() => {
@@ -32,50 +38,38 @@ export default function MailboxRoute() {
 		) {
 			closePanel();
 			closeComposeModal();
-			closeSidebar();
 		}
 
 		prevMailboxIdRef.current = mailboxId;
-	}, [mailboxId, closeComposeModal, closePanel, closeSidebar]);
+		if (mailboxId) setCurrentMailbox(mailboxId);
+	}, [mailboxId, closeComposeModal, closePanel, setCurrentMailbox]);
 
-	return (
-		<div className="flex h-screen overflow-hidden">
-			{/* Mobile sidebar overlay backdrop */}
-			{isSidebarOpen && (
-				<div
-					className="fixed inset-0 z-30 bg-black/30 md:hidden"
-					onClick={closeSidebar}
-					onKeyDown={(e) => e.key === "Escape" && closeSidebar()}
-					role="button"
-					tabIndex={-1}
-					aria-label="Close sidebar"
-				/>
-			)}
+	// The screen size is unknown on the server, so wait for the browser
+	if (isDesktop === null) return <div className="h-dvh bg-kumo-recessed" />;
 
-			{/* Sidebar: hidden on mobile by default, shown as overlay when open */}
-			<div
-				className={`fixed inset-y-0 left-0 z-40 w-64 transform transition-transform duration-200 ease-in-out md:relative md:translate-x-0 md:z-0 ${
-					isSidebarOpen ? "translate-x-0" : "-translate-x-full"
-				}`}
-			>
-				<Sidebar />
-			</div>
-
-			{/* Main content */}
-			<div className="flex-1 flex flex-col min-w-0 bg-kumo-base">
-				<Header />
-				<main className="flex-1 overflow-hidden">
+	if (!isDesktop) {
+		return (
+			<div className="touch flex h-dvh flex-col overflow-hidden bg-kumo-recessed">
+				<main className="flex min-h-0 flex-1 flex-col">
 					<Outlet />
 				</main>
+				{!isComposing && <MobileTabs mailboxId={mailboxId} />}
+				<ComposeEmail />
 			</div>
+		);
+	}
 
-			{/* Agent + MCP sidebar -- togglable on desktop */}
+	return (
+		<div className="relative flex h-dvh gap-2 overflow-hidden bg-kumo-recessed p-2">
+			<Sidebar />
+			<main className="min-w-0 flex-1">
+				<Outlet />
+			</main>
 			{isAgentPanelOpen && (
-				<div className="hidden lg:flex w-[380px] shrink-0 border-l border-kumo-line flex-col bg-kumo-base overflow-hidden">
+				<div className="flex w-[380px] shrink-0 flex-col overflow-hidden rounded-2xl bg-kumo-base max-[1359px]:absolute max-[1359px]:inset-y-2 max-[1359px]:right-2 max-[1359px]:z-20 max-[1359px]:border max-[1359px]:border-kumo-line max-[1359px]:shadow-2xl">
 					<AgentSidebar />
 				</div>
 			)}
-
 			<ComposeEmail />
 		</div>
 	);
