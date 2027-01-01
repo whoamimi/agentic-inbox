@@ -5,10 +5,11 @@
 /**
  * Shared email helpers to eliminate duplication across API routes, MCP, and agent.
  *
- * Includes: DO stub helpers, sender validation, message-ID generation,
+ * Includes: DO stub helpers, message-ID generation,
  * threading, HTML utilities, and tool-logic (getFullEmail / getFullThread).
  */
 import type { MailboxDO } from "../durableObject";
+import type { MailboxRecord } from "./mailbox-store";
 import type { EmailFull } from "./schemas";
 import { Folders } from "../../shared/folders";
 import type { Env } from "../types";
@@ -17,64 +18,15 @@ import { formatQuotedDate } from "../../shared/dates";
 // ── DO Stub ────────────────────────────────────────────────────────
 
 /**
- * Resolve a MailboxDO stub from a mailbox email address.
- * Replaces the repeated 3-line ns.idFromName / ns.get pattern.
+ * Get the Durable Object of a mailbox. Takes the record rather than a name so
+ * that a caller has to look the mailbox up, and so authorize it, first.
  */
 export function getMailboxStub(
 	env: Env,
-	mailboxId: string,
+	mailbox: Pick<MailboxRecord, "doName">,
 ): DurableObjectStub<MailboxDO> {
 	const ns = env.MAILBOX;
-	const id = ns.idFromName(mailboxId);
-	return ns.get(id);
-}
-
-// ── Mailbox Listing ────────────────────────────────────────────────
-
-/**
- * List all mailboxes from R2 bucket metadata.
- */
-export async function listMailboxes(
-	bucket: R2Bucket,
-): Promise<{ id: string; email: string }[]> {
-	const list = await bucket.list({ prefix: "mailboxes/" });
-	return list.objects.map((obj) => {
-		const id = obj.key.replace("mailboxes/", "").replace(".json", "");
-		return { id, email: id };
-	});
-}
-
-// ── Sender Validation ──────────────────────────────────────────────
-
-/**
- * Normalise to/from addresses and validate the sender matches the mailbox.
- * Returns the normalised values or throws with a user-facing message.
- */
-export function validateSender(
-	to: string | string[],
-	from: string | { email: string; name: string },
-	mailboxId: string,
-): { toStr: string; fromEmail: string; fromDomain: string } {
-	const toStr = (Array.isArray(to) ? to.join(", ") : to).toLowerCase();
-	const fromEmail = (typeof from === "string" ? from : from.email).toLowerCase();
-
-	if (fromEmail !== mailboxId.toLowerCase()) {
-		throw new SenderValidationError("From address must match the mailbox email address");
-	}
-
-	const fromDomain = fromEmail.split("@")[1];
-	if (!fromDomain) {
-		throw new SenderValidationError("Invalid sender email address");
-	}
-
-	return { toStr, fromEmail, fromDomain };
-}
-
-export class SenderValidationError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = "SenderValidationError";
-	}
+	return ns.get(ns.idFromName(mailbox.doName));
 }
 
 // ── Message ID ─────────────────────────────────────────────────────

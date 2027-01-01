@@ -6,6 +6,11 @@ import { Badge, Button, Input, Loader, useKumoToastManager } from "@cloudflare/k
 import { RobotIcon, ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router";
+import AddressSettings from "~/components/settings/AddressSettings";
+import AgentPolicySettings from "~/components/settings/AgentPolicySettings";
+import DeliveryReceipts from "~/components/settings/DeliveryReceipts";
+import SharingSettings from "~/components/settings/SharingSettings";
+import SuspendSettings from "~/components/settings/SuspendSettings";
 import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
 
 // Placeholder shown in the textarea when no custom prompt is set.
@@ -63,6 +68,7 @@ export default function SettingsRoute() {
 	}
 
 	const isCustomPrompt = agentPrompt.trim().length > 0;
+	const canManage = mailbox.capabilities.includes("manage");
 
 	return (
 		<div className="max-w-2xl px-4 py-4 md:px-8 md:py-6 h-full overflow-y-auto">
@@ -77,10 +83,10 @@ export default function SettingsRoute() {
 					<div className="space-y-3">
 						<Input
 							label="Display Name"
+							disabled={!canManage}
 							value={displayName}
 							onChange={(e) => setDisplayName(e.target.value)}
 						/>
-						<Input label="Email" type="email" value={mailbox.email} disabled />
 					</div>
 				</div>
 
@@ -98,7 +104,7 @@ export default function SettingsRoute() {
 								<Badge variant="secondary">Default</Badge>
 							)}
 						</div>
-						{isCustomPrompt && (
+						{isCustomPrompt && canManage && (
 							<Button
 								variant="ghost"
 								size="xs"
@@ -117,21 +123,31 @@ export default function SettingsRoute() {
 						value={agentPrompt}
 						onChange={(e) => setAgentPrompt(e.target.value)}
 						placeholder={PROMPT_PLACEHOLDER}
+						disabled={!canManage}
 						rows={12}
 						className="w-full resize-y rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-xs text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-1 focus:ring-kumo-ring font-mono leading-relaxed"
 					/>
 					<p className="text-xs text-kumo-subtle mt-2">
 						The prompt is sent as the system message to the AI model.
-						It controls the agent's personality, writing style, and behavior rules.
+						It controls the agent's personality and writing style. It cannot
+						change what the agent is allowed to do: that is set below.
 					</p>
 				</div>
 
 				{/* Save */}
-				<div className="flex justify-end">
-					<Button variant="primary" onClick={handleSave} loading={isSaving}>
-						Save Changes
-					</Button>
-				</div>
+				{canManage && (
+					<div className="flex justify-end">
+						<Button variant="primary" onClick={handleSave} loading={isSaving}>
+							Save Changes
+						</Button>
+					</div>
+				)}
+
+				<AddressSettings mailbox={mailbox} />
+				<AgentPolicySettings mailbox={mailbox} />
+				{canManage && <SharingSettings mailbox={mailbox} />}
+				<DeliveryReceipts mailboxId={mailbox.id} />
+				{canManage && <SuspendSettings mailbox={mailbox} />}
 			</div>
 		</div>
 	);

@@ -87,6 +87,7 @@ interface EmailData {
 	thread_id?: string | null;
 	message_id?: string | null;
 	raw_headers?: string | null;
+	delivered_to?: string | null;
 }
 
 interface AttachmentData {
@@ -99,9 +100,12 @@ interface AttachmentData {
 	disposition?: string | null;
 }
 
+const PURGING_KEY = "purging";
+
 export class MailboxDO extends DurableObject<Env> {
 	declare __DURABLE_OBJECT_BRAND: never;
 	db: ReturnType<typeof drizzle>;
+	#purged = false;
 
 	constructor(state: DurableObjectState, env: Env) {
 		super(state, env);
@@ -546,6 +550,7 @@ export class MailboxDO extends DurableObject<Env> {
 		const emailAttachments = this.db
 			.select({
 				id: schema.attachments.id,
+				email_id: schema.attachments.email_id,
 				filename: schema.attachments.filename,
 			})
 			.from(schema.attachments)
@@ -612,6 +617,10 @@ export class MailboxDO extends DurableObject<Env> {
 		return result;
 	}
 
+	/**
+	 * Delete a folder and every email in it. Returns the attachments that went
+	 * with them so the caller can remove the files, or null if not deletable.
+	 */
 	async deleteFolder(id: string) {
 		const folder = this.db
 			.select({ is_deletable: schema.folders.is_deletable })
@@ -620,15 +629,26 @@ export class MailboxDO extends DurableObject<Env> {
 			.get();
 
 		if (!folder || folder.is_deletable === 0) {
-			return false;
+			return null;
 		}
+
+		const attachments = this.db
+			.select({
+				id: schema.attachments.id,
+				email_id: schema.attachments.email_id,
+				filename: schema.attachments.filename,
+			})
+			.from(schema.attachments)
+			.innerJoin(schema.emails, eq(schema.attachments.email_id, schema.emails.id))
+			.where(eq(schema.emails.folder_id, id))
+			.all();
 
 		this.db
 			.delete(schema.folders)
 			.where(eq(schema.folders.id, id))
 			.run();
 
-		return true;
+		return attachments;
 	}
 
 	async moveEmail(id: string, folderId: string) {
@@ -639,6 +659,17 @@ export class MailboxDO extends DurableObject<Env> {
 			.get();
 
 		if (!folder) return false;
+
+		// Anything in Drafts can be sent or discarded as a draft, so real mail
+		// must not be able to get in there.
+		if (folderId === Folders.DRAFT) {
+			const email = this.db
+				.select({ message_id: schema.emails.message_id, raw_headers: schema.emails.raw_headers })
+				.from(schema.emails)
+				.where(eq(schema.emails.id, id))
+				.get();
+			if (email?.message_id || email?.raw_headers) return false;
+		}
 
 		this.db
 			.update(schema.emails)
@@ -783,37 +814,41 @@ export class MailboxDO extends DurableObject<Env> {
 		return null;
 	}
 
-	// ── Rate limiting (raw SQL) ────────────────────────────────────
+	// ── Deletion of the whole mailbox ──────────────────────────────
 
 	/**
-	 * Check if the mailbox has exceeded the send rate limit.
-	 * Limits: 20 emails per hour, 100 per day per mailbox.
-	 * Returns null if under limit, or an error message string if exceeded.
+	 * Refuse new mail from now on, including after a restart. Called before the
+	 * attachments are swept so nothing can be stored behind the sweep.
 	 */
-	async checkSendRateLimit(): Promise<string | null> {
-		const hourRow = [...this.ctx.storage.sql.exec(
-			`SELECT COUNT(*) as cnt FROM emails
-			 WHERE folder_id = ?1
-			   AND date >= datetime('now', '-1 hour')`,
-			Folders.SENT,
-		)][0] as { cnt: number } | undefined;
+	async beginPurge(): Promise<void> {
+		this.ctx.storage.kv.put(PURGING_KEY, true);
+	}
 
-		if ((hourRow?.cnt ?? 0) >= 20) {
-			return "Rate limit exceeded: max 20 emails per hour per mailbox";
+	async listAttachmentRefs(limit: number): Promise<{ id: string; email_id: string; filename: string }[]> {
+		if (this.#purged) return [];
+		return this.db
+			.select({
+				id: schema.attachments.id,
+				email_id: schema.attachments.email_id,
+				filename: schema.attachments.filename,
+			})
+			.from(schema.attachments)
+			.limit(limit)
+			.all();
+	}
+
+	/** Drop attachment rows whose files have been deleted from R2. */
+	async forgetAttachments(ids: string[]): Promise<void> {
+		for (const id of ids) {
+			this.db.delete(schema.attachments).where(eq(schema.attachments.id, id)).run();
 		}
+	}
 
-		const dayRow = [...this.ctx.storage.sql.exec(
-			`SELECT COUNT(*) as cnt FROM emails
-			 WHERE folder_id = ?1
-			   AND date >= datetime('now', '-1 day')`,
-			Folders.SENT,
-		)][0] as { cnt: number } | undefined;
-
-		if ((dayRow?.cnt ?? 0) >= 100) {
-			return "Rate limit exceeded: max 100 emails per day per mailbox";
-		}
-
-		return null;
+	/** Erase everything. The object must not be used again afterwards. */
+	async purge(): Promise<void> {
+		this.#purged = true;
+		await this.ctx.storage.deleteAlarm();
+		await this.ctx.storage.deleteAll();
 	}
 
 	// ── Email creation (Drizzle) ───────────────────────────────────
@@ -823,6 +858,10 @@ export class MailboxDO extends DurableObject<Env> {
 		email: EmailData,
 		attachments: AttachmentData[],
 	) {
+		if (this.#purged || this.ctx.storage.kv.get(PURGING_KEY)) {
+			throw new Error("createEmail: this mailbox is being deleted");
+		}
+
 		// Resolve folder name or ID to the actual folder ID.
 		const folderRow = this.db
 			.select({ id: schema.folders.id })
@@ -862,6 +901,7 @@ export class MailboxDO extends DurableObject<Env> {
 				thread_id: email.thread_id ?? null,
 				message_id: email.message_id ?? null,
 				raw_headers: email.raw_headers ?? null,
+				delivered_to: email.delivered_to ?? null,
 			})
 			.run();
 

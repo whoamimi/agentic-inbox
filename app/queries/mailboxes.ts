@@ -27,8 +27,8 @@ export function useMailbox(mailboxId: string | undefined) {
 export function useCreateMailbox() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: ({ email, name }: { email: string; name: string }) =>
-			api.createMailbox(email, name),
+		mutationFn: ({ email, name, ttlSeconds }: { email: string; name: string; ttlSeconds?: number }) =>
+			api.createMailbox(email, name, ttlSeconds),
 		onSuccess: () => {
 			qc.invalidateQueries({ queryKey: queryKeys.mailboxes.all });
 		},
@@ -57,5 +57,23 @@ export function useDeleteMailbox() {
 		onSuccess: () => {
 			qc.invalidateQueries({ queryKey: queryKeys.mailboxes.all });
 		},
+	});
+}
+
+export function useSetMailboxStatus() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: ({ mailboxId, status }: { mailboxId: string; status: Mailbox["status"] }) =>
+			api.setMailboxStatus(mailboxId, status),
+		onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.mailboxes.all }),
+	});
+}
+
+export function useApprovals(mailboxId: string | undefined) {
+	return useQuery({
+		queryKey: queryKeys.mailboxes.approvals(mailboxId ?? ""),
+		queryFn: () => api.listApprovals(mailboxId!),
+		enabled: !!mailboxId,
+		refetchInterval: 30_000,
 	});
 }

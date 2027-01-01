@@ -23,6 +23,7 @@ import { useParams } from "react-router";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useUIStore } from "~/hooks/useUIStore";
+import { useMailbox } from "~/queries/mailboxes";
 import type { UIMessage } from "ai";
 
 const TOOL_LABELS: Record<string, { label: string; icon: React.ReactNode }> = {
@@ -53,6 +54,10 @@ const TOOL_LABELS: Record<string, { label: string; icon: React.ReactNode }> = {
 	discard_draft: {
 		label: "Discarding draft",
 		icon: <TrashIcon size={14} weight="bold" />,
+	},
+	send_draft: {
+		label: "Asking to send",
+		icon: <PaperPlaneTiltIcon size={14} weight="bold" />,
 	},
 	mark_email_read: {
 		label: "Updating status",
@@ -306,6 +311,7 @@ function AgentChatConnected({
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const [inputValue, setInputValue] = useState("");
 	const { startCompose } = useUIStore();
+	const { data: mailbox } = useMailbox(mailboxId);
 
 	const agent = useAgent({ agent: "EmailAgent", name: mailboxId });
 	const { messages, sendMessage, status, setMessages, stop } =
@@ -432,7 +438,7 @@ function AgentChatConnected({
 											const draftEmail = {
 												id: draftData.id || "",
 												subject: draftData.subject || "",
-												sender: mailboxId,
+												sender: mailbox?.email ?? "",
 												recipient: draftData.to || "",
 												date: new Date().toISOString(),
 												read: true,
