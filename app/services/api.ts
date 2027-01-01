@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import type {
+	AgentEvent,
 	Alias,
 	Approval,
 	AuditEntry,
@@ -169,6 +170,9 @@ const api = {
 		put<void>(`/api/v1/mailboxes/${mailboxId}/status`, { status }),
 	updatePolicy: (mailboxId: string, policy: MailboxPolicy) =>
 		put<MailboxPolicy>(`/api/v1/mailboxes/${mailboxId}/policy`, policy),
+	updateTeam: (mailboxId: string, team: { agentRole: string; reportsTo: string | null }) =>
+		put<void>(`/api/v1/mailboxes/${mailboxId}/team`, team),
+	listEvents: (mailboxId: string) => get<AgentEvent[]>(`/api/v1/mailboxes/${mailboxId}/events`),
 	addAlias: (mailboxId: string, address: string) =>
 		post<Alias[]>(`/api/v1/mailboxes/${mailboxId}/aliases`, { address }),
 	setPrimaryAlias: (mailboxId: string, address: string) =>

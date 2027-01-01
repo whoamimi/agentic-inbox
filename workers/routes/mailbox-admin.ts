@@ -12,10 +12,12 @@ import { z } from "zod";
 import { decideApproval, listApprovals } from "../lib/approvals";
 import { audit } from "../lib/audit";
 import { AppError, AuthorizationError } from "../lib/errors";
+import { listEvents } from "../lib/events";
 import { addAlias, removeAlias, setPrimaryAlias, setSuspended, updatePolicy } from "../lib/lifecycle";
 import { mailbox, type MailboxContext } from "../lib/mailbox";
 import { listAliases } from "../lib/mailbox-store";
 import { CAPABILITIES, parseCapabilities, principalLabel } from "../lib/principal";
+import { updateTeam } from "../lib/team";
 
 const BASE = "/api/v1/mailboxes/:mailboxId";
 
@@ -65,6 +67,24 @@ mailboxAdminRoutes.put(`${BASE}/policy`, mailbox("manage"), async (c) => {
 		detail: JSON.stringify(policy),
 	});
 	return c.json(policy);
+});
+
+mailboxAdminRoutes.put(`${BASE}/team`, mailbox("manage"), async (c) => {
+	const team = z
+		.object({ agentRole: z.string().trim().max(500), reportsTo: z.string().min(1).nullable() })
+		.parse(await c.req.json());
+	await updateTeam(c.env, c.var.principal, c.var.mailbox, team);
+	await audit(c.env, c.var.principal, {
+		action: "mailbox.team",
+		target: c.var.mailbox.id,
+		outcome: "ok",
+		detail: `reports to ${team.reportsTo ?? "a person"}`,
+	});
+	return c.json({ status: "ok" });
+});
+
+mailboxAdminRoutes.get(`${BASE}/events`, mailbox("read"), async (c) => {
+	return c.json(await listEvents(c.env, c.var.mailbox.id));
 });
 
 mailboxAdminRoutes.put(`${BASE}/status`, mailbox("manage"), async (c) => {

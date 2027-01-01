@@ -12,11 +12,7 @@
  */
 
 import { getAgentByName } from "agents";
-import PostalMime from "postal-mime";
-import { Folders } from "../shared/folders";
-import { attachmentKey, safeFilename, type StoredAttachment } from "./lib/attachments";
 import { getMailboxStub } from "./lib/email-helpers";
-import { deleteAttachmentFiles } from "./lib/mail-actions";
 import {
 	getMailboxByAddress,
 	importLegacyMailboxes,
@@ -39,34 +35,18 @@ export interface InboundEmail {
 
 const MAX_EMAIL_SIZE = 25 * 1024 * 1024;
 
-async function streamToArrayBuffer(stream: ReadableStream, streamSize: number) {
-	if (streamSize <= 0) throw new Error(`Invalid stream size: ${streamSize}`);
-	const result = new Uint8Array(streamSize);
-	let bytesRead = 0;
-	const reader = stream.getReader();
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		if (bytesRead + value.length > streamSize) { reader.cancel(); throw new Error(`Stream exceeds declared size`); }
-		result.set(value, bytesRead);
-		bytesRead += value.length;
-	}
-	return result;
-}
-
+/** Find who gets mail for an address. `name+detail@` reaches `name@` unless it exists itself. */
 async function resolveMailbox(env: Env, address: string): Promise<MailboxRecord | null> {
-	let mailbox = await getMailboxByAddress(env, address);
+	const find = async () =>
+		(await getMailboxByAddress(env, address)) ??
+		(address.includes("+") ? await getMailboxByAddress(env, address.replace(/\+[^@]*@/, "@")) : null);
+	let mailbox = await find();
 	if (!mailbox) {
 		// Mail can arrive after an upgrade before anyone has opened the app.
 		await importLegacyMailboxes(env);
-		mailbox = await getMailboxByAddress(env, address);
+		mailbox = await find();
 	}
 	return mailbox && isUsable(mailbox) ? mailbox : null;
-}
-
-function extractMsgId(s: string): string {
-	const m = s.match(/<([^>]+)>/);
-	return m ? m[1] : s.trim().split(/\s+/)[0];
 }
 
 /**
@@ -86,70 +66,20 @@ export async function receiveEmail(event: InboundEmail, env: Env, _ctx: Executio
 		return;
 	}
 
-	const parsed = await new PostalMime().parse(await streamToArrayBuffer(event.raw, event.rawSize));
-	const addresses = (list?: { address?: string }[]) =>
-		(list ?? []).map((t) => t.address?.toLowerCase()).filter(Boolean).join(", ");
-	// The From header is what people see and reply to. Fall back to the envelope.
-	const sender = (parsed.from?.address || event.from || "").toLowerCase();
-	const subject = parsed.subject || "";
+	// The mailbox parses the message itself. On the Workers Free plan this Worker
+	// gets 10 ms of CPU time, too little for a message with attachments.
+	const raw = await new Response(event.raw).arrayBuffer();
+	const received = await getMailboxStub(env, mailbox).receiveEmail(raw, { to: deliveredTo, from: event.from });
 
-	const stub = getMailboxStub(env, mailbox);
-	const messageId = crypto.randomUUID();
-
-	const inReplyTo = parsed.inReplyTo ? extractMsgId(parsed.inReplyTo) : null;
-	const references = parsed.references ? parsed.references.split(/\s+/).filter(Boolean).map(extractMsgId) : [];
-	let threadId = references[0] || inReplyTo || messageId;
-	if (!inReplyTo && references.length === 0) {
-		const subjectThread = await stub.findThreadBySubject(subject, sender || undefined);
-		if (subjectThread) threadId = subjectThread;
-	}
-
-	const stored: StoredAttachment[] = [];
-	try {
-		for (const att of parsed.attachments ?? []) {
-			const attachment = { id: crypto.randomUUID(), email_id: messageId, filename: safeFilename(att.filename) };
-			await env.BUCKET.put(attachmentKey(mailbox, attachment), att.content);
-			stored.push({
-				...attachment,
-				mimetype: att.mimeType,
-				size: typeof att.content === "string" ? att.content.length : att.content.byteLength,
-				content_id: att.contentId || null,
-				disposition: att.disposition || "attachment",
-			});
-		}
-
-		await stub.createEmail(
-			Folders.INBOX,
-			{
-				id: messageId,
-				subject,
-				sender,
-				// A BCC often arrives with no To header. Show where it was delivered.
-				recipient: addresses(parsed.to) || deliveredTo,
-				cc: addresses(parsed.cc) || null,
-				bcc: addresses(parsed.bcc) || null,
-				date: new Date().toISOString(), // uses receive time, not the email's Date header
-				body: parsed.html || parsed.text || "",
-				in_reply_to: inReplyTo,
-				email_references: references.length > 0 ? JSON.stringify(references) : null,
-				thread_id: threadId,
-				message_id: parsed.messageId ? extractMsgId(parsed.messageId) : null,
-				raw_headers: JSON.stringify(parsed.headers),
-				delivered_to: deliveredTo,
-			},
-			stored,
-		);
-	} catch (e) {
-		// Without the email row nothing would ever refer to these files again.
-		await deleteAttachmentFiles(env, mailbox, stored).catch(() => {});
-		throw e;
-	}
-
-	// An empty envelope sender marks a bounce, which nobody should answer.
-	if (!mailbox.policy.autoDraft || !sender || !event.from) return;
+	if (!mailbox.policy.autoDraft || received.isAutoReply || !received.sender) return;
 	try {
 		const agent = await getAgentByName(env.EMAIL_AGENT, mailbox.doName);
-		await agent.enqueueNewEmail({ emailId: messageId, sender, subject, threadId });
+		await agent.enqueueNewEmail({
+			emailId: received.emailId,
+			sender: received.sender,
+			subject: received.subject,
+			threadId: received.threadId,
+		});
 	} catch (e) {
 		// The mail is safely stored. Failing here would only make it arrive twice.
 		console.error("Auto-draft trigger failed:", (e as Error).message);

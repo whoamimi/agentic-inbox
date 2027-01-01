@@ -13,7 +13,10 @@ type PlainVars =
 	| "MAX_MAILBOXES_PER_USER"
 	| "PUBLIC_ORIGIN";
 
-export interface Env extends Omit<Cloudflare.Env, PlainVars> {
+export interface Env extends Omit<Cloudflare.Env, PlainVars | "BUCKET"> {
+	/** Only for mailboxes from versions that kept attachments in R2. */
+	BUCKET?: R2Bucket;
+
 	DOMAINS: string;
 	EMAIL_ADDRESSES: string[];
 	ACCESS_DEFAULT_ROLE: string;

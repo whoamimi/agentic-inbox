@@ -18,7 +18,7 @@ import { authorizeMailbox } from "./lib/authz";
 import { newId } from "./lib/crypto";
 import { domainOf, usableDomains } from "./lib/domains";
 import { AppError, AuthorizationError } from "./lib/errors";
-import { listAliases, normalizeAddress } from "./lib/mailbox-store";
+import { listAliases, type MailboxRecord, normalizeAddress } from "./lib/mailbox-store";
 import { PLATFORM_TENANT_ID, type Principal, principalLabel } from "./lib/principal";
 import type { Env } from "./types";
 
@@ -85,6 +85,18 @@ export class SendingIdentity {
 		return new SendingIdentity(address, name, principalLabel(principal), mailbox.tenantId, mailbox.id);
 	}
 
+	/**
+	 * The mailbox's own address, for notices to the people behind it. Only
+	 * events.ts uses this, and it chooses the recipients itself. Such notices do
+	 * not count towards what the mailbox may send.
+	 */
+	static async forNotices(env: Env, mailbox: MailboxRecord): Promise<SendingIdentity> {
+		if (!(await usableDomains(env, mailbox.tenantId)).includes(domainOf(mailbox.email))) {
+			throw new AuthorizationError(403, `Sending from ${domainOf(mailbox.email)} is not authorized`);
+		}
+		return new SendingIdentity(mailbox.email, "Agentic Inbox", "system", mailbox.tenantId, null);
+	}
+
 	/** The operator's own address, for sign-up and password emails. */
 	static system(env: Env): SendingIdentity {
 		if (!env.AUTH_EMAIL_FROM) throw new AppError(503, "Email sign-up is not configured");
@@ -134,6 +146,12 @@ async function assertQuota(env: Env, identity: SendingIdentity): Promise<void> {
 function toList(value: string | string[] | undefined): string[] {
 	return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
+
+/** Provider errors that need more than the provider's own words. */
+const EXPLANATIONS: Record<string, string> = {
+	E_RECIPIENT_PLAN_RESTRICTED:
+		"On Cloudflare's free plan, email can only be sent to verified destination addresses of the account. Add and verify this address under Email Routing, or send this message from another mail app.",
+};
 
 export interface Delivery {
 	receiptId: string;
@@ -200,11 +218,13 @@ export async function prepareDelivery(
 		send: async () => {
 			let messageId: string;
 			try {
-				({ messageId } = await env.EMAIL.send(buildMessage(identity, params) as any));
+				// The local stand-in for Email Service returns nothing.
+				messageId = (await env.EMAIL.send(buildMessage(identity, params) as any))?.messageId ?? "";
 			} catch (e) {
-				const error = e as Error & { code?: string };
-				await finish("failed", { code: error.code, error: error.message });
-				throw e;
+				const { code = (e as Error).message.match(/\bE_[A-Z_]+\b/)?.[0], message } = e as Error & { code?: string };
+				const error = new Error(EXPLANATIONS[code ?? ""] ?? message, { cause: e });
+				await finish("failed", { code, error: error.message });
+				throw error;
 			}
 			await finish("accepted", { messageId });
 			return { messageId };

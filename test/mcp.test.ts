@@ -161,7 +161,8 @@ describe("MCP over OAuth", () => {
 		const session = await openSession(token);
 		const message = { mailboxId: allowed.id, to: "x@y.test", subject: "s", bodyHtml: "<p>hello</p>" };
 		expect((await call(token, session, "send_email", message)).value.status).toBe("approval_required");
-		expect(await env.FAKES.sent()).toEqual([]);
+		// Only the mailbox's owner hears about it.
+		expect(await env.FAKES.sent()).toMatchObject([{ to: [owner.user.email], subject: "Approval needed: s" }]);
 	});
 
 	it("never gives an agent more than its user has now", async () => {

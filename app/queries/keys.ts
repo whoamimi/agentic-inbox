@@ -9,6 +9,7 @@ export const queryKeys = {
 		detail: (id: string) => ["mailboxes", id] as const,
 		grants: (id: string) => ["mailboxes", id, "grants"] as const,
 		approvals: (id: string) => ["mailboxes", id, "approvals"] as const,
+		events: (id: string) => ["mailboxes", id, "events"] as const,
 		receipts: (id: string) => ["mailboxes", id, "receipts"] as const,
 	},
 	emails: {

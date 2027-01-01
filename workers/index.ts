@@ -4,7 +4,7 @@
 
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { attachmentKey } from "./lib/attachments";
+import { deleteLegacyFiles, readAttachment } from "./lib/attachments";
 import { audit } from "./lib/audit";
 import { listAuthorizedMailboxes, type AuthorizedMailbox } from "./lib/authz";
 import { configuredAddresses, usableDomains } from "./lib/domains";
@@ -17,7 +17,7 @@ import {
 	MIN_DISPOSABLE_MS,
 	updateSettings,
 } from "./lib/lifecycle";
-import { deleteAttachmentFiles, deleteEmail, isDraft } from "./lib/mail-actions";
+import { deleteEmail, isDraft } from "./lib/mail-actions";
 import { mailbox, type MailboxContext } from "./lib/mailbox";
 import { type Alias, listAliases } from "./lib/mailbox-store";
 import { CAPABILITIES, isTenantAdmin, PLATFORM_TENANT_ID } from "./lib/principal";
@@ -97,6 +97,8 @@ function toMailboxResponse(m: AuthorizedMailbox, aliases?: Alias[]) {
 		expiresAt: m.expiresAt,
 		capabilities: m.capabilities,
 		policy: m.policy,
+		reportsTo: m.reportsTo,
+		agentRole: m.agentRole,
 		...(aliases ? { aliases } : {}),
 	};
 }
@@ -293,7 +295,7 @@ app.put("/api/v1/mailboxes/:mailboxId/folders/:id", mailbox("organize"), async (
 app.delete("/api/v1/mailboxes/:mailboxId/folders/:id", mailbox("organize", "delete"), async (c: AppContext) => {
 	const attachments = await c.var.mailboxStub.deleteFolder(c.req.param("id")!);
 	if (!attachments) return c.json({ error: "Folder not found or cannot be deleted" }, 400);
-	await deleteAttachmentFiles(c.env, c.var.mailbox, attachments);
+	await deleteLegacyFiles(c.env, c.var.mailbox, attachments);
 	return c.body(null, 204);
 });
 
@@ -320,15 +322,15 @@ app.get("/api/v1/mailboxes/:mailboxId/emails/:emailId/attachments/:attachmentId"
 	const attachment = await c.var.mailboxStub.getAttachment(attachmentId);
 	if (!attachment) return c.json({ error: "Attachment not found" }, 404);
 	if (attachment.email_id !== emailId) return c.json({ error: "Attachment not found" }, 404);
-	const obj = await c.env.BUCKET.get(attachmentKey(c.var.mailbox, attachment));
-	if (!obj) return c.json({ error: "Attachment file not found" }, 404);
+	const content = await readAttachment(c.env, c.var.mailbox, c.var.mailboxStub, attachment);
+	if (!content) return c.json({ error: "Attachment file not found" }, 404);
 	const headers = new Headers();
 	headers.set("Content-Type", attachment.mimetype);
 	// The type comes from the sender. Keep browsers from guessing another one.
 	headers.set("X-Content-Type-Options", "nosniff");
 	const sanitized = attachment.filename.replace(/[\x00-\x1f"\\]/g, "_");
 	headers.set("Content-Disposition", `attachment; filename="${sanitized}"; filename*=UTF-8''${encodeURIComponent(attachment.filename)}`);
-	return new Response(obj.body, { headers });
+	return new Response(content, { headers });
 });
 
 export { app };

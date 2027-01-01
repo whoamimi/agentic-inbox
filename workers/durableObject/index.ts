@@ -8,6 +8,8 @@ import { eq, and, or, asc, desc, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { Folders } from "../../shared/folders";
+import type { NewAttachment, StoredAttachment } from "../lib/attachments";
+import { type Envelope, parseEmail } from "../lib/parse-email";
 import type { Env } from "../types";
 import { applyMigrations, mailboxMigrations } from "./migrations";
 
@@ -90,15 +92,8 @@ interface EmailData {
 	delivered_to?: string | null;
 }
 
-interface AttachmentData {
-	id: string;
-	email_id: string;
-	filename: string;
-	mimetype: string;
-	size: number;
-	content_id?: string | null;
-	disposition?: string | null;
-}
+/** Well under the limits for a row and for a write. */
+const CHUNK_SIZE = 1024 * 1024;
 
 const PURGING_KEY = "purging";
 
@@ -575,6 +570,18 @@ export class MailboxDO extends DurableObject<Env> {
 		);
 	}
 
+	/** An attachment's bytes, or null if this object does not hold them. */
+	async getAttachmentContent(id: string): Promise<Uint8Array<ArrayBuffer> | null> {
+		const chunks = [
+			...this.ctx.storage.sql.exec<{ data: ArrayBuffer }>(
+				"SELECT data FROM attachment_chunks WHERE attachment_id = ? ORDER BY seq",
+				id,
+			),
+		];
+		if (chunks.length === 0) return null;
+		return new Uint8Array(await new Blob(chunks.map((c) => c.data)).arrayBuffer());
+	}
+
 	// ── Folders (Drizzle) ──────────────────────────────────────────
 
 	async getFolders() {
@@ -817,8 +824,8 @@ export class MailboxDO extends DurableObject<Env> {
 	// ── Deletion of the whole mailbox ──────────────────────────────
 
 	/**
-	 * Refuse new mail from now on, including after a restart. Called before the
-	 * attachments are swept so nothing can be stored behind the sweep.
+	 * Refuse new mail from now on, including after a restart. Called before
+	 * anything is removed so nothing can be stored behind the removal.
 	 */
 	async beginPurge(): Promise<void> {
 		this.ctx.storage.kv.put(PURGING_KEY, true);
@@ -853,10 +860,22 @@ export class MailboxDO extends DurableObject<Env> {
 
 	// ── Email creation (Drizzle) ───────────────────────────────────
 
+	/** Store a message that just arrived. */
+	async receiveEmail(raw: ArrayBuffer, envelope: Envelope) {
+		const { email, attachments, isAutoReply } = await parseEmail(raw, envelope);
+		const threadId =
+			email.thread_id ??
+			(await this.findThreadBySubject(email.subject, email.sender || undefined)) ??
+			email.id;
+		await this.createEmail(Folders.INBOX, { ...email, thread_id: threadId }, attachments);
+		return { emailId: email.id, sender: email.sender, subject: email.subject, threadId, isAutoReply };
+	}
+
+	/** Store an email with its attachments, or nothing at all. */
 	async createEmail(
 		folder: string,
 		email: EmailData,
-		attachments: AttachmentData[],
+		attachments: (StoredAttachment | NewAttachment)[],
 	) {
 		if (this.#purged || this.ctx.storage.kv.get(PURGING_KEY)) {
 			throw new Error("createEmail: this mailbox is being deleted");
@@ -880,33 +899,45 @@ export class MailboxDO extends DurableObject<Env> {
 		const folderId = folderRow.id;
 		const isSent = folderId === Folders.SENT;
 
-		// Sent emails are always read — the sender obviously knows what they wrote.
-		// This prevents sent replies from inflating thread_unread_count.
-		this.db
-			.insert(schema.emails)
-			.values({
-				id: email.id,
-				folder_id: folderId,
-				subject: email.subject,
-				sender: email.sender,
-				recipient: email.recipient,
-				cc: email.cc ?? null,
-				bcc: email.bcc ?? null,
-				date: email.date,
-				read: isSent ? 1 : (email.read ? 1 : 0),
-				starred: email.starred ? 1 : 0,
-				body: email.body,
-				in_reply_to: email.in_reply_to ?? null,
-				email_references: email.email_references ?? null,
-				thread_id: email.thread_id ?? null,
-				message_id: email.message_id ?? null,
-				raw_headers: email.raw_headers ?? null,
-				delivered_to: email.delivered_to ?? null,
-			})
-			.run();
+		this.ctx.storage.transactionSync(() => {
+			// Sent emails are always read — the sender obviously knows what they wrote.
+			// This prevents sent replies from inflating thread_unread_count.
+			this.db
+				.insert(schema.emails)
+				.values({
+					id: email.id,
+					folder_id: folderId,
+					subject: email.subject,
+					sender: email.sender,
+					recipient: email.recipient,
+					cc: email.cc ?? null,
+					bcc: email.bcc ?? null,
+					date: email.date,
+					read: isSent ? 1 : (email.read ? 1 : 0),
+					starred: email.starred ? 1 : 0,
+					body: email.body,
+					in_reply_to: email.in_reply_to ?? null,
+					email_references: email.email_references ?? null,
+					thread_id: email.thread_id ?? null,
+					message_id: email.message_id ?? null,
+					raw_headers: email.raw_headers ?? null,
+					delivered_to: email.delivered_to ?? null,
+				})
+				.run();
 
-		if (attachments.length > 0) {
-			this.db.insert(schema.attachments).values(attachments).run();
-		}
+			for (const attachment of attachments) {
+				const { content, ...row } = { content: undefined, ...attachment };
+				this.db.insert(schema.attachments).values(row).run();
+				// An empty file still gets a row, so that it is not taken for a missing one.
+				for (let seq = 0; content && (seq === 0 || seq * CHUNK_SIZE < content.byteLength); seq++) {
+					this.ctx.storage.sql.exec(
+						"INSERT INTO attachment_chunks (attachment_id, seq, data) VALUES (?, ?, ?)",
+						attachment.id,
+						seq,
+						content.slice(seq * CHUNK_SIZE, (seq + 1) * CHUNK_SIZE),
+					);
+				}
+			}
+		});
 	}
 }

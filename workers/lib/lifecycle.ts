@@ -5,8 +5,8 @@
 /**
  * Creating, re-addressing and deleting mailboxes.
  *
- * Deletion touches four stores (D1, the mailbox Durable Object, the agent
- * Durable Object, R2), so it cannot be atomic. Instead the mailbox is first
+ * Deletion touches several stores (D1, the mailbox Durable Object, the agent
+ * Durable Object, and R2 for old mailboxes), so it cannot be atomic. Instead the mailbox is first
  * marked `deleting`, which stops all access and all delivery at once. The data
  * is then removed in steps that are each safe to repeat, and a cron trigger
  * resumes any deletion that was interrupted.
@@ -14,11 +14,11 @@
 
 import { getAgentByName } from "agents";
 import type { Env } from "../types";
+import { deleteLegacyFiles } from "./attachments";
 import { newId } from "./crypto";
 import { assertAddressAllowed } from "./domains";
 import { AppError } from "./errors";
 import {
-	attachmentPrefix,
 	DEFAULT_POLICY,
 	getMailboxById,
 	isLegacy,
@@ -196,14 +196,6 @@ export async function beginDeletion(env: Env, mailboxId: string): Promise<void> 
 	]);
 }
 
-async function deleteR2Prefix(bucket: R2Bucket, prefix: string): Promise<void> {
-	for (;;) {
-		const page = await bucket.list({ prefix, limit: 1000 });
-		if (page.objects.length === 0) return;
-		await bucket.delete(page.objects.map((o) => o.key));
-	}
-}
-
 /**
  * Remove everything a `deleting` mailbox stored. Every step can be repeated,
  * and the row only becomes `deleted` after all of them have succeeded.
@@ -217,19 +209,17 @@ export async function finishDeletion(env: Env, mailboxId: string): Promise<void>
 	const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailbox.doName));
 	await stub.beginPurge();
 
-	// 2. Attachments in R2.
-	if (isLegacy(mailbox)) {
-		// Legacy attachments share one prefix, so only the mailbox knows its own.
+	// 2. Files that earlier versions kept in R2. They all share one prefix, so
+	//    only the mailbox knows which are its own. Newer files go in step 4.
+	if (env.BUCKET && isLegacy(mailbox)) {
 		for (;;) {
 			const batch = await stub.listAttachmentRefs(500);
 			if (batch.length === 0) break;
-			await env.BUCKET.delete(batch.map((a) => `attachments/${a.email_id}/${a.id}/${a.filename}`));
+			await deleteLegacyFiles(env, mailbox, batch);
 			await stub.forgetAttachments(batch.map((a) => a.id));
 		}
 		// The old registry entry. Left in place, it would look like a live mailbox.
 		await env.BUCKET.delete(`mailboxes/${mailbox.doName}.json`);
-	} else {
-		await deleteR2Prefix(env.BUCKET, `${attachmentPrefix(mailbox)}/`);
 	}
 
 	// 3. The assistant's chat history and schedule.
@@ -242,7 +232,7 @@ export async function finishDeletion(env: Env, mailboxId: string): Promise<void>
 		if (!/destroyed/.test((e as Error).message)) throw e;
 	}
 
-	// 4. All mail.
+	// 4. All mail and attachments.
 	await stub.purge();
 
 	// 5. Release the addresses and drop access records. Receipts and audit
@@ -256,8 +246,11 @@ export async function finishDeletion(env: Env, mailboxId: string): Promise<void>
 		db.prepare("DELETE FROM mailbox_grants WHERE mailbox_id = ?").bind(mailbox.id),
 		db.prepare("DELETE FROM agent_mailboxes WHERE mailbox_id = ?").bind(mailbox.id),
 		db.prepare("DELETE FROM approvals WHERE mailbox_id = ?").bind(mailbox.id),
+		db.prepare("DELETE FROM agent_events WHERE mailbox_id = ?").bind(mailbox.id),
+		// Agents that reported to this one now ask a person instead.
+		db.prepare("UPDATE mailboxes SET reports_to = NULL WHERE reports_to = ?").bind(mailbox.id),
 		db
-			.prepare("UPDATE mailboxes SET status = 'deleted', deleted_at = ?, settings = '{}' WHERE id = ?")
+			.prepare("UPDATE mailboxes SET status = 'deleted', deleted_at = ?, settings = '{}', agent_role = '', reports_to = NULL WHERE id = ?")
 			.bind(now, mailbox.id),
 	]);
 }

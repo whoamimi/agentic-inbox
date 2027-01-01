@@ -7,10 +7,12 @@ import { RobotIcon, ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import AddressSettings from "~/components/settings/AddressSettings";
+import AgentActivity from "~/components/settings/AgentActivity";
 import AgentPolicySettings from "~/components/settings/AgentPolicySettings";
 import DeliveryReceipts from "~/components/settings/DeliveryReceipts";
 import SharingSettings from "~/components/settings/SharingSettings";
 import SuspendSettings from "~/components/settings/SuspendSettings";
+import TeamSettings from "~/components/settings/TeamSettings";
 import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
 
 // Placeholder shown in the textarea when no custom prompt is set.
@@ -145,6 +147,8 @@ export default function SettingsRoute() {
 
 				<AddressSettings mailbox={mailbox} />
 				<AgentPolicySettings mailbox={mailbox} />
+				<TeamSettings key={`team-${mailbox.id}`} mailbox={mailbox} />
+				<AgentActivity mailboxId={mailbox.id} />
 				{canManage && <SharingSettings mailbox={mailbox} />}
 				<DeliveryReceipts mailboxId={mailbox.id} />
 				{canManage && <SuspendSettings mailbox={mailbox} />}

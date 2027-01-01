@@ -25,7 +25,7 @@
 		// Domains with Email Routing pointed at this Worker, comma separated. Anyone
 		// who signs in through Cloudflare Access may create mailboxes on them.
 		// For Access, also set the secrets POLICY_AUD and TEAM_DOMAIN.
-		"DOMAINS": "mimeus.com",
+		"DOMAINS": "meoi.app",
 		// If not empty, the only addresses that may be created on those domains.
 		"EMAIL_ADDRESSES": [],
 		// Role for Access users after the first one, who becomes the owner.
@@ -48,13 +48,6 @@
 		{
 			"name": "EMAIL",
 			"remote": true
-		}
-	],
-	"r2_buckets": [
-		{
-			"binding": "BUCKET",
-			"bucket_name": "agentic-inbox",
-			"preview_bucket_name": "agentic-inbox"
 		}
 	],
 	// Shared identity database: tenants, users, mailboxes, addresses, grants,

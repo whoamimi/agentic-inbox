@@ -116,6 +116,12 @@ describe("tenant isolation and permissions", () => {
 	});
 });
 
+/** How many pieces of attachments a mailbox holds. */
+const fileRows = (doName: string) =>
+	runInDurableObject(env.MAILBOX.get(env.MAILBOX.idFromName(doName)), (_i, state) =>
+		[...state.storage.sql.exec("SELECT 1 FROM attachment_chunks")].length,
+	);
+
 describe("domain ownership", () => {
 	it("allows only domains the tenant may use", async () => {
 		const outsider = await createUser();
@@ -237,7 +243,35 @@ describe("inbound routing", () => {
 		const box = await createMailbox(owner);
 		await env.MAILBOX.get(env.MAILBOX.idFromName(box.id)).beginPurge();
 		await expect(deliver({ to: box.email, raw: messageWithAttachment(box.email) })).rejects.toThrow();
-		expect((await env.BUCKET.list({ prefix: `mbx/${box.id}/` })).objects).toEqual([]);
+		expect(await fileRows(box.id)).toBe(0);
+	});
+
+	it("delivers name+detail@ to name@", async () => {
+		const box = await createMailbox(owner);
+		const to = box.email.replace("@", "+news@");
+		expect((await deliver({ to })).rejected).toBeNull();
+		const [email] = await listFolder(owner, box.id, "inbox");
+		const full = await owner.get(`/api/v1/mailboxes/${box.id}/emails/${email.id}`);
+		expect(await full.json()).toMatchObject({ delivered_to: to });
+		expect((await deliver({ to: uniqueAddress().replace("@", "+x@") })).rejected).toContain("No such mailbox");
+	});
+
+	it("keeps large files whole and deletes them with their email", async () => {
+		const box = await createMailbox(owner);
+		const bytes = new Uint8Array(2.5 * 1024 * 1024).map((_, i) => (i * 31) % 251);
+		let binary = "";
+		for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+		const file = { content: btoa(binary), filename: "big.bin", type: "application/octet-stream", disposition: "attachment" };
+		const message = { to: "x@y.test", from: box.email, subject: "Big", text: "t", attachments: [file] };
+		const { id } = (await (await owner.post(`/api/v1/mailboxes/${box.id}/emails`, message)).json()) as { id: string };
+		const path = `/api/v1/mailboxes/${box.id}/emails/${id}`;
+		const { attachments } = (await (await owner.get(path)).json()) as { attachments: { id: string }[] };
+		const stored = new Uint8Array(await (await owner.get(`${path}/attachments/${attachments[0].id}`)).arrayBuffer());
+		expect(stored.length).toBe(bytes.length);
+		expect(stored.every((b, i) => b === bytes[i])).toBe(true);
+		expect(await fileRows(box.id)).toBe(3);
+		expect((await owner.del(path)).status).toBe(204);
+		expect(await fileRows(box.id)).toBe(0);
 	});
 });
 
@@ -249,7 +283,7 @@ describe("deletion", () => {
 
 	const rowCounts = (doName: string) =>
 		runInDurableObject(env.MAILBOX.get(env.MAILBOX.idFromName(doName)), (_i, state) =>
-			[...state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name = 'emails'")].length,
+			[...state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name IN ('emails', 'attachment_chunks')")].length,
 		);
 
 	it("erases mail, files and chat history, and frees the address", async () => {
@@ -260,13 +294,12 @@ describe("deletion", () => {
 		const full = (await (await owner.get(path)).json()) as { attachments: { id: string }[] };
 		const file = await owner.get(`${path}/attachments/${full.attachments[0].id}`);
 		expect(await file.text()).toContain("secret numbers");
-		expect((await env.BUCKET.list({ prefix: `mbx/${box.id}/` })).objects).toHaveLength(1);
+		expect(await fileRows(box.id)).toBe(1);
 
 		const res = await owner.del(`/api/v1/mailboxes/${box.id}`);
 		expect(res.status).toBe(202);
 
 		expect((await owner.get(`/api/v1/mailboxes/${box.id}`)).status).toBe(404);
-		expect((await env.BUCKET.list({ prefix: `mbx/${box.id}/` })).objects).toEqual([]);
 		expect(await rowCounts(box.id)).toBe(0);
 		expect(await all("SELECT status, settings FROM mailboxes WHERE id = ?", box.id)).toEqual([
 			{ status: "deleted", settings: "{}" },
@@ -307,7 +340,6 @@ describe("deletion", () => {
 		await worker.scheduled({} as ScheduledController, env, {} as ExecutionContext);
 		for (const { id } of [stuck, temp]) {
 			expect((await getMailboxById(env, id))?.status).toBe("deleted");
-			expect((await env.BUCKET.list({ prefix: `mbx/${id}/` })).objects).toEqual([]);
 			expect(await rowCounts(id)).toBe(0);
 		}
 	});
@@ -315,7 +347,7 @@ describe("deletion", () => {
 	it("removes files with an email and with a folder", async () => {
 		const box = await createMailbox(owner);
 		const base = `/api/v1/mailboxes/${box.id}`;
-		const files = async () => (await env.BUCKET.list({ prefix: `mbx/${box.id}/` })).objects.length;
+		const files = () => fileRows(box.id);
 		await deliver({ to: box.email, raw: messageWithAttachment(box.email) });
 		await deliver({ to: box.email, raw: messageWithAttachment(box.email) });
 		const [a, b] = await listFolder(owner, box.id, "inbox");

@@ -18,7 +18,7 @@ beforeAll(async () => {
 	await env.MAILBOX.get(env.MAILBOX.idFromName(ADDRESS)).createEmail(
 		"inbox",
 		{ id: "e1", subject: "From before", sender: "a@b.test", recipient: ADDRESS, date: "2026-01-01T00:00:00Z", body: "x" },
-		[{ id: "a1", email_id: "e1", filename: "old.txt", mimetype: "text/plain", size: 8, disposition: "attachment" }],
+		[{ id: "a1", email_id: "e1", filename: "old.txt", mimetype: "text/plain", size: 8, content_id: null, disposition: "attachment" }],
 	);
 });
 

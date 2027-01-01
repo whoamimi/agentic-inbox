@@ -43,6 +43,9 @@ export interface Mailbox {
 	/** What the signed-in user may do here. */
 	capabilities: Capability[];
 	policy: MailboxPolicy;
+	/** The mailbox whose assistant this one's reports to. */
+	reportsTo: string | null;
+	agentRole: string;
 	// Only when a single mailbox is loaded:
 	aliases?: Alias[];
 	settings?: MailboxSettings;
@@ -67,6 +70,16 @@ export interface Approval {
 	createdAt: number;
 	expiresAt: number;
 	decidedAt: number | null;
+}
+
+export interface AgentEvent {
+	id: string;
+	kind: "approval" | "escalated" | "blocked" | "failed" | "handed_off";
+	subject: string | null;
+	detail: string;
+	createdAt: number;
+	notifiedAt: number | null;
+	notifyError: string | null;
 }
 
 export interface Receipt {

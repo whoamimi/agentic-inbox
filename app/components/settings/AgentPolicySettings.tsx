@@ -49,7 +49,7 @@ export default function AgentPolicySettings({ mailbox }: { mailbox: Mailbox }) {
 			</div>
 			<div className="mt-4">
 				<Switch
-					label="Draft a reply when new mail arrives"
+					label="Handle new mail: draft a reply, pass it on, or ask for help"
 					checked={policy.autoDraft}
 					disabled={disabled}
 					onCheckedChange={(autoDraft: boolean) => save({ autoDraft })}
