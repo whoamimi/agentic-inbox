@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useKumoToastManager } from "@cloudflare/kumo";
+import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { Folders } from "shared/folders";
@@ -17,7 +18,8 @@ import { splitEmailList, toEmailListValue } from "~/lib/utils";
 import api from "~/services/api";
 import { useDeleteEmail, useEmail, useMoveEmail, useReplyToEmail, useSendEmail, useThreadReplies, useUpdateEmail } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
-import { useMailbox } from "~/queries/mailboxes";
+import { queryKeys } from "~/queries/keys";
+import { useApprovals, useMailbox } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
 import type { Email, Folder, Mailbox } from "~/types";
 
@@ -48,6 +50,11 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	};
 	const { closePanel, startCompose } = useUIStore();
 	const toastManager = useKumoToastManager();
+	const queryClient = useQueryClient();
+	const { data: approvals = [] } = useApprovals(mailboxId);
+	// An agent may have asked to send a draft that is shown here
+	const sendRequestFor = (draftId: string) =>
+		approvals.find((a) => a.emailId === draftId && a.action === "send" && a.status === "pending");
 	const [isSending, setIsSending] = useState(false);
 	const [sourceViewEmail, setSourceViewEmail] = useState<Email | null>(null);
 	// Messages the person opened or closed; the rest follow isOpenByDefault
@@ -73,13 +80,17 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		return ids;
 	}, [allMessages, isDraftFolder, emailId]);
 
+	const ownAddresses = useMemo(() => {
+		const aliases = currentMailbox?.aliases?.map((a) => a.address) ?? [];
+		return [currentMailbox?.email ?? "", ...aliases].map((a) => a.toLowerCase());
+	}, [currentMailbox]);
+
 	const lastReceivedMessage = useMemo(() => {
-		const ce = currentMailbox?.email;
-		const received = allMessages.filter((msg) => !draftMessageIds.has(msg.id) && msg.sender !== ce);
+		const received = allMessages.filter((msg) => !draftMessageIds.has(msg.id) && !ownAddresses.includes(msg.sender.toLowerCase()));
 		if (received.length > 0) return received[0];
 		const nonDrafts = allMessages.filter((msg) => !draftMessageIds.has(msg.id));
 		return nonDrafts.length > 0 ? nonDrafts[0] : email;
-	}, [allMessages, draftMessageIds, currentMailbox?.email, email]);
+	}, [allMessages, draftMessageIds, ownAddresses, email]);
 
 	const moveToFolders = useMemo(() => { const cur = folder || email?.folder_id; return folders.filter((f) => f.id !== cur); }, [folders, folder, email?.folder_id]);
 
@@ -109,6 +120,17 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		if (!mailboxId || !currentMailbox) return;
 		setIsSending(true);
 		try {
+			const request = sendRequestFor(target.id);
+			if (request) {
+				// Answer the request, so that it is not left waiting
+				const { error } = await api.decideApproval(mailboxId, request.id, "approve").finally(() => {
+					for (const queryKey of [queryKeys.mailboxes.approvals(mailboxId), ["emails", mailboxId], queryKeys.folders.list(mailboxId)]) queryClient.invalidateQueries({ queryKey });
+				});
+				if (error) throw new Error(error);
+				toastManager.add({ title: "Email sent" });
+				if (target.id === emailId) closePanel();
+				return;
+			}
 			if (!target.recipient || !target.subject) { try { const fresh = await api.getEmail(mailboxId, target.id) as Email; if (fresh) target = fresh; } catch {} }
 			if (!target.recipient) { toastManager.add({ title: "Cannot send: no recipient set on this draft.", variant: "error" }); return; }
 			const toRecipients = splitEmailList(target.recipient);
@@ -135,17 +157,21 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 		} finally { setIsSending(false); }
 	};
 
-	const mailboxEmail = currentMailbox?.email ?? mailboxId ?? "";
+	const canSend = currentMailbox?.capabilities.includes("send") ?? false;
 	const isOpenedDraft = draftMessageIds.has(email.id);
 	// The draft up for approval: the one opened, or the newest in the thread
 	const draft = isOpenedDraft
 		? email
 		: allMessages.find((msg) => draftMessageIds.has(msg.id));
-	const checks = draft && getDraftChecks(draft, allMessages, mailboxEmail);
+	const checks = draft && getDraftChecks(draft, allMessages, {
+		mailboxEmail: currentMailbox?.email ?? "",
+		canSend,
+		requesterName: sendRequestFor(draft.id)?.requesterName,
+	});
 	const clearanceActions = draft && (
 		<ClearanceActions
 			isSending={isSending}
-			canSend={splitEmailList(draft.recipient).length > 0}
+			canSend={canSend && splitEmailList(draft.recipient).length > 0}
 			onSend={() => handleSendDraft(draft)}
 			onEdit={() => handleEditDraft(draft)}
 			onDiscard={() => handleDeleteDraft(draft)}
@@ -209,7 +235,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				key={msg.id}
 				email={msg}
 				mailboxId={mailboxId}
-				mailboxEmail={mailboxEmail}
+				ownAddresses={ownAddresses}
 				isDraft={draftMessageIds.has(msg.id)}
 				isSending={isOtherDraft && isSending}
 				isExpanded={isAlwaysOpen || isExpanded(msg)}

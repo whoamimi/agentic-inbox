@@ -168,4 +168,10 @@ export const mailboxMigrations: Migration[] = [
             CREATE INDEX IF NOT EXISTS idx_emails_folder_date ON emails(folder_id, date DESC);
         `,
 	},
+	{
+		// The SMTP envelope recipient: which of the mailbox's addresses the
+		// message actually came in on, even when it was a BCC.
+		name: "9_add_delivered_to",
+		sql: txn(`ALTER TABLE emails ADD COLUMN delivered_to TEXT;`),
+	},
 ];

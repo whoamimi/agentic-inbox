@@ -5,7 +5,14 @@
 	"type": "module",
 	"cloudflare": {
 		"label": "Agentic Inbox",
-		"products": ["Workers", "Durable Objects", "R2", "Workers AI"],
+		"products": [
+			"Workers",
+			"Durable Objects",
+			"D1",
+			"KV",
+			"R2",
+			"Workers AI"
+		],
 		"bindings": {
 			"DOMAINS": {
 				"description": "Your domain with [Email Routing](https://developers.cloudflare.com/email-routing/) enabled (e.g. `example.com`). After deploying, create a catch-all Email Routing rule pointing to this Worker."
@@ -15,14 +22,18 @@
 	"scripts": {
 		"build": "react-router build",
 		"cf-typegen": "wrangler types",
-		"deploy": "npm run build && wrangler deploy",
-		"dev": "react-router dev",
+		"db:migrate": "wrangler d1 migrations apply IDENTITY_DB --local",
+		"db:migrate:remote": "wrangler d1 migrations apply IDENTITY_DB --remote",
+		"deploy": "npm run db:migrate:remote && npm run build && wrangler deploy",
+		"dev": "npm run db:migrate && react-router dev",
 		"preview": "npm run build && vite preview",
+		"test": "vitest run",
 		"typecheck": "npm run cf-typegen && react-router typegen && tsc -b"
 	},
 	"dependencies": {
 		"@cloudflare/ai-chat": "^0.1.8",
 		"@cloudflare/kumo": "^1.13.0",
+		"@cloudflare/workers-oauth-provider": "^1.5.0",
 		"@fontsource-variable/geist": "^6.0.2",
 		"@fontsource-variable/geist-mono": "^6.0.2",
 		"@phosphor-icons/react": "^2.1.10",
@@ -84,6 +95,7 @@
 	},
 	"devDependencies": {
 		"@cloudflare/vite-plugin": "^1.0.12",
+		"@cloudflare/vitest-pool-workers": "^0.13.3",
 		"@cloudflare/workers-types": "^4.20251128.0",
 		"@react-router/dev": "^7.5.3",
 		"@tailwindcss/vite": "^4.1.4",
@@ -95,6 +107,7 @@
 		"typescript": "^5.8.3",
 		"vite": "^6.3.3",
 		"vite-tsconfig-paths": "^5.1.4",
+		"vitest": "^4.1.12",
 		"wrangler": "^4.74.0"
 	}
 }

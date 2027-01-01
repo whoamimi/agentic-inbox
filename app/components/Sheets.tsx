@@ -55,7 +55,7 @@ export const Sheet = forwardRef<
 						<span className="h-1 w-[38px] rounded-full bg-[#66727e]" />
 						<span className="flex w-full items-center justify-between gap-3 text-left text-[19px] font-semibold tracking-[-0.015em]">
 							<span className="min-w-0 truncate">{title}</span>
-							{meta && (
+							{meta !== undefined && (
 								<span className="shrink-0 text-[15px] font-normal text-kumo-subtle">
 									{meta}
 								</span>

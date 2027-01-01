@@ -7,6 +7,9 @@ export const queryKeys = {
 	mailboxes: {
 		all: ["mailboxes"] as const,
 		detail: (id: string) => ["mailboxes", id] as const,
+		grants: (id: string) => ["mailboxes", id, "grants"] as const,
+		approvals: (id: string) => ["mailboxes", id, "approvals"] as const,
+		receipts: (id: string) => ["mailboxes", id, "receipts"] as const,
 	},
 	emails: {
 		list: (mailboxId: string, params: Record<string, string>) =>
@@ -24,4 +27,9 @@ export const queryKeys = {
 			["search", mailboxId, query, page] as const,
 	},
 	config: ["config"] as const,
+	me: ["me"] as const,
+	members: ["members"] as const,
+	domains: ["domains"] as const,
+	agents: ["agents"] as const,
+	audit: ["audit"] as const,
 };

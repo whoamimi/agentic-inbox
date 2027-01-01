@@ -19,7 +19,8 @@ import Sender from "./Sender";
 interface ThreadMessageProps {
 	email: Email;
 	mailboxId?: string;
-	mailboxEmail?: string;
+	/** Every address this agent writes from, in lower case. */
+	ownAddresses: string[];
 	isDraft?: boolean;
 	isSending?: boolean;
 	isExpanded: boolean;
@@ -35,7 +36,7 @@ interface ThreadMessageProps {
 export default function ThreadMessage({
 	email,
 	mailboxId,
-	mailboxEmail,
+	ownAddresses,
 	isDraft,
 	isSending,
 	isExpanded,
@@ -47,7 +48,7 @@ export default function ThreadMessage({
 	onPreviewImage,
 }: ThreadMessageProps) {
 	const isSelf =
-		isDraft || email.sender.toLowerCase() === mailboxEmail?.toLowerCase();
+		isDraft || ownAddresses.includes(email.sender.toLowerCase());
 	const senderLabel = isDraft ? "Draft" : isSelf ? "You" : email.sender;
 
 	if (!isExpanded) {

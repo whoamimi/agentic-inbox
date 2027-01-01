@@ -14,6 +14,7 @@ import CreateFolderDialog from "~/components/CreateFolderDialog";
 import type { Folder } from "~/types";
 
 const NEW_FOLDER = "__new__";
+const CLEARANCE = "__clearance__";
 
 /** The screen title doubles as the phone's own picker for switching folder. */
 export default function FolderPicker({
@@ -45,6 +46,8 @@ export default function FolderPicker({
 					value={folder}
 					onChange={(e) => {
 						if (e.target.value === NEW_FOLDER) setIsCreateOpen(true);
+						else if (e.target.value === CLEARANCE)
+							navigate(`/mailbox/${mailboxId}/approvals`);
 						else navigate(`/mailbox/${mailboxId}/emails/${e.target.value}`);
 					}}
 					className="absolute inset-0 size-full cursor-pointer text-base opacity-0"
@@ -54,6 +57,7 @@ export default function FolderPicker({
 							{FOLDER_DISPLAY_NAMES[id]}
 						</option>
 					))}
+					<option value={CLEARANCE}>Clearance</option>
 					{customFolders.map((f) => (
 						<option key={f.id} value={f.id}>
 							{f.name}

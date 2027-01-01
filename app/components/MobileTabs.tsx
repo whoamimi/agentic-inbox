@@ -2,13 +2,19 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { GearSixIcon, RobotIcon, TrayIcon } from "@phosphor-icons/react";
+import {
+	GearSixIcon,
+	RobotIcon,
+	ShieldCheckIcon,
+	TrayIcon,
+} from "@phosphor-icons/react";
 import { Link, useLocation } from "react-router";
 
 /** Bottom tab bar for phones and tablets. */
 export default function MobileTabs({ mailboxId }: { mailboxId?: string }) {
 	const { pathname } = useLocation();
-	const isHome = pathname === "/";
+	const isHome = pathname === "/" || pathname === "/account";
+	const isRules = pathname.endsWith("/rules");
 	const isSettings = pathname.endsWith("/settings");
 
 	const tabs = [
@@ -17,7 +23,13 @@ export default function MobileTabs({ mailboxId }: { mailboxId?: string }) {
 			label: "Inbox",
 			icon: TrayIcon,
 			to: mailboxId && `/mailbox/${mailboxId}/emails/inbox`,
-			active: !isHome && !isSettings,
+			active: !isHome && !isRules && !isSettings,
+		},
+		{
+			label: "Rules",
+			icon: ShieldCheckIcon,
+			to: mailboxId && `/mailbox/${mailboxId}/rules`,
+			active: isRules,
 		},
 		{
 			label: "Settings",

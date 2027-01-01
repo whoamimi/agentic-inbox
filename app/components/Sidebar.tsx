@@ -13,6 +13,8 @@ import {
 	PaperPlaneTiltIcon,
 	PencilSimpleIcon,
 	PlusIcon,
+	ShieldCheckIcon,
+	StampIcon,
 	TrashIcon,
 	TrayIcon,
 } from "@phosphor-icons/react";
@@ -25,10 +27,12 @@ import {
 } from "shared/folders";
 import AgentFace from "~/components/AgentFace";
 import CreateFolderDialog from "~/components/CreateFolderDialog";
+import StatusMark from "~/components/StatusMark";
 import { useAgentSummary } from "~/hooks/useAgentSummary";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useFolders } from "~/queries/folders";
-import { useMailboxes } from "~/queries/mailboxes";
+import { useApprovals, useMailboxes } from "~/queries/mailboxes";
+import type { Mailbox } from "~/types";
 
 const FOLDER_ICONS: Record<string, Icon> = {
 	[Folders.INBOX]: TrayIcon,
@@ -96,28 +100,36 @@ function FolderLink({
 }
 
 function AgentLink({
-	id,
+	agent,
 	isActive,
 	children,
 }: {
-	id: string;
+	agent: Mailbox;
 	isActive: boolean;
 	children?: ReactNode;
 }) {
-	const { name, unread } = useAgentSummary(id);
+	const { name, unread } = useAgentSummary(agent.id);
+	const isSuspended = agent.status === "suspended";
 
 	return (
 		<li>
 			<Link
-				to={`/mailbox/${id}/emails/inbox`}
-				title={id}
+				// A suspended agent can only be resumed, from the list of agents
+				to={isSuspended ? "/" : `/mailbox/${agent.id}/emails/inbox`}
+				title={agent.email}
 				className={`flex min-h-[52px] items-center gap-3 rounded-xl pl-2 pr-3 text-[15px] font-medium text-kumo-default no-underline transition-colors ${
 					isActive ? "" : "hover:bg-kumo-tint"
 				}`}
 			>
-				<AgentFace seed={id} className="size-[38px]" />
+				<AgentFace seed={agent.id} className={`size-[38px] ${isSuspended ? "opacity-40" : ""}`} />
 				<span className="min-w-0 flex-1 truncate">{name}</span>
 				{!isActive && <Count value={unread} />}
+				{isSuspended && (
+					<>
+						<StatusMark status="stopped" className="size-4" />
+						<span className="sr-only">Suspended</span>
+					</>
+				)}
 			</Link>
 			{children}
 		</li>
@@ -128,14 +140,13 @@ function AgentLink({
 export default function Sidebar() {
 	const { mailboxId } = useParams<{ mailboxId: string }>();
 	const { data: mailboxes = [] } = useMailboxes();
+	const { data: approvals = [] } = useApprovals(mailboxId);
 	const { data: folders = [] } = useFolders(mailboxId);
 	const { drafts } = useAgentSummary(mailboxId);
 	const { startCompose, toggleAgentPanel, isAgentPanelOpen } = useUIStore();
 	const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
 
-	const agentIds = mailboxes.map((m) => m.id);
-	if (mailboxId && !agentIds.includes(mailboxId)) agentIds.unshift(mailboxId);
-
+	const requests = approvals.filter((a) => a.status === "pending").length;
 	const customFolders = folders.filter(
 		(f) => !(SYSTEM_FOLDER_IDS as readonly string[]).includes(f.id),
 	);
@@ -164,14 +175,18 @@ export default function Sidebar() {
 
 			<nav aria-label="Agents" className="min-h-0 flex-1 overflow-y-auto">
 				<ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-					{agentIds.map((id) => (
-						<AgentLink key={id} id={id} isActive={id === mailboxId}>
-							{id === mailboxId && (
+					{mailboxes.map((agent) => (
+						<AgentLink
+							key={agent.id}
+							agent={agent}
+							isActive={agent.id === mailboxId}
+						>
+							{agent.id === mailboxId && (
 								<div className="mb-3 ml-[26px] flex flex-col gap-0.5 border-l border-kumo-line pl-2">
 									{SYSTEM_FOLDER_IDS.map((folderId) => (
 										<FolderLink
 											key={folderId}
-											to={`/mailbox/${id}/emails/${folderId}`}
+											to={`/mailbox/${agent.id}/emails/${folderId}`}
 											icon={FOLDER_ICONS[folderId]}
 											label={FOLDER_DISPLAY_NAMES[folderId]}
 											count={
@@ -182,10 +197,17 @@ export default function Sidebar() {
 											}
 										/>
 									))}
+									<FolderLink
+										to={`/mailbox/${agent.id}/approvals`}
+										icon={StampIcon}
+										label="Clearance"
+										count={requests}
+										countLabel="waiting for you"
+									/>
 									{customFolders.map((folder) => (
 										<FolderLink
 											key={folder.id}
-											to={`/mailbox/${id}/emails/${folder.id}`}
+											to={`/mailbox/${agent.id}/emails/${folder.id}`}
 											icon={FolderIcon}
 											label={folder.name}
 											count={folder.unreadCount}
@@ -216,6 +238,13 @@ export default function Sidebar() {
 					<ChatCircleIcon size={18} className="shrink-0" />
 					Ask the agent
 				</button>
+				<NavLink
+					to={`/mailbox/${mailboxId}/rules`}
+					className={({ isActive }) => rowClass(isActive)}
+				>
+					<ShieldCheckIcon size={18} className="shrink-0" />
+					Rules
+				</NavLink>
 				<NavLink
 					to={`/mailbox/${mailboxId}/settings`}
 					className={({ isActive }) => rowClass(isActive)}

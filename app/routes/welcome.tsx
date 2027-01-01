@@ -45,15 +45,15 @@ const STEPS: {
 	{
 		name: "Clearance",
 		title: "You have the last word",
-		text: "The built-in agent can only draft. You approve, edit or discard before anything is sent.",
+		text: "Agents draft, then ask. You approve, edit or discard, unless you let an agent go ahead.",
 		art: (
 			<StatusMark status="needs-you" className="size-[min(56vw,30vh,300px)]" />
 		),
 	},
 	{
-		name: "Instructions",
+		name: "Rules",
 		title: "Your rules, in plain words",
-		text: "Write how each agent should behave, and change it whenever you like.",
+		text: "Choose what each agent may send or delete, and write how it should behave.",
 		art: (
 			<span className="flex w-[min(70vw,360px)] flex-col gap-5">
 				{["w-full", "w-4/5", "w-11/12", "w-2/5"].map((width) => (

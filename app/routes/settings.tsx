@@ -8,6 +8,9 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import AgentFace from "~/components/AgentFace";
 import { Sheet, Sheets } from "~/components/Sheets";
+import AddressSettings from "~/components/settings/AddressSettings";
+import DeliveryReceipts from "~/components/settings/DeliveryReceipts";
+import SuspendSettings from "~/components/settings/SuspendSettings";
 import { useIsDesktop } from "~/hooks/useIsDesktop";
 import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
 
@@ -26,12 +29,14 @@ export default function SettingsRoute() {
 	const [agentPrompt, setAgentPrompt] = useState("");
 	const [isSaving, setIsSaving] = useState(false);
 
+	// Only when the saved values change: the sections below also refresh the
+	// mailbox, and that must not undo what is being typed here.
+	const savedName = mailbox?.settings?.fromName || mailbox?.name || "";
+	const savedPrompt = mailbox?.settings?.agentSystemPrompt || "";
 	useEffect(() => {
-		if (mailbox) {
-			setDisplayName(mailbox.settings?.fromName || mailbox.name || "");
-			setAgentPrompt(mailbox.settings?.agentSystemPrompt || "");
-		}
-	}, [mailbox]);
+		setDisplayName(savedName);
+		setAgentPrompt(savedPrompt);
+	}, [mailbox?.id, savedName, savedPrompt]);
 
 	const handleSave = async () => {
 		if (!mailbox || !mailboxId) return;
@@ -63,6 +68,15 @@ export default function SettingsRoute() {
 	}
 
 	const isCustomPrompt = agentPrompt.trim().length > 0;
+	const canManage = mailbox.capabilities.includes("manage");
+
+	const sections = (
+		<>
+			<AddressSettings mailbox={mailbox} />
+			<DeliveryReceipts mailboxId={mailbox.id} />
+			{canManage && <SuspendSettings mailbox={mailbox} />}
+		</>
+	);
 
 	const portrait = (
 		<div className="flex min-h-[120px] flex-1 items-center justify-center rounded-3xl bg-kumo-fill lg:aspect-square lg:flex-none lg:rounded-2xl">
@@ -79,6 +93,7 @@ export default function SettingsRoute() {
 				label="Name"
 				className="w-full rounded-xl"
 				value={displayName}
+				disabled={!canManage}
 				onChange={(e) => setDisplayName(e.target.value)}
 			/>
 			<div>
@@ -97,12 +112,13 @@ export default function SettingsRoute() {
 				className="text-base leading-normal text-kumo-subtle"
 			>
 				How this agent should write and behave. Leave it empty to use the
-				built-in instructions.
+				built-in instructions. What it may do is set under Rules.
 			</p>
 			<textarea
 				aria-label="Instructions"
 				aria-describedby="instructions-help"
 				value={agentPrompt}
+				disabled={!canManage}
 				onChange={(e) => setAgentPrompt(e.target.value)}
 				placeholder={PROMPT_PLACEHOLDER}
 				className="min-h-[260px] w-full flex-1 resize-none rounded-2xl border border-solid border-kumo-line bg-kumo-control p-4 font-mono text-[15px] leading-relaxed text-kumo-default placeholder:text-kumo-inactive"
@@ -110,7 +126,7 @@ export default function SettingsRoute() {
 		</>
 	);
 
-	const resetButton = isCustomPrompt && (
+	const resetButton = canManage && isCustomPrompt && (
 		<Button
 			variant="secondary"
 			icon={<ArrowCounterClockwiseIcon size={17} />}
@@ -121,7 +137,7 @@ export default function SettingsRoute() {
 		</Button>
 	);
 
-	const saveButton = (
+	const saveButton = canManage && (
 		<Button
 			variant="primary"
 			onClick={handleSave}
@@ -157,17 +173,18 @@ export default function SettingsRoute() {
 						</div>
 					</div>
 				</Sheet>
+				{sections}
 			</Sheets>
 		);
 	}
 
 	return (
 		<div className="h-full overflow-y-auto rounded-2xl bg-kumo-base">
-			<div className="mx-auto flex min-h-full max-w-[1000px] flex-col px-10 py-10">
+			<div className="mx-auto max-w-[1000px] px-10 pb-6 pt-10">
 				<h1 className="text-[40px] font-medium leading-none tracking-[-0.04em]">
 					Settings
 				</h1>
-				<div className="mt-10 grid flex-1 grid-cols-[minmax(220px,1fr)_minmax(0,2fr)] gap-12">
+				<div className="mb-10 mt-10 grid grid-cols-[minmax(200px,1fr)_minmax(0,2fr)] gap-12">
 					<section aria-label="Identity" className="flex flex-col gap-6">
 						{portrait}
 						{identity}
@@ -188,6 +205,7 @@ export default function SettingsRoute() {
 						</div>
 					</section>
 				</div>
+				{sections}
 			</div>
 		</div>
 	);

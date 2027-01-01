@@ -5,120 +5,225 @@
 /**
  * Shared tool business logic for the Agent and MCP server.
  *
- * Each function takes an `env: Env` (or a DO stub) and tool-specific params,
- * performs the business logic (DO calls, data fetching, formatting), and
- * returns a plain object. The Agent and MCP server wrap these results in
- * their own response formats.
+ * Every tool takes a ToolContext saying who is calling, and a mailbox id or
+ * address. It authorizes the caller on that mailbox before touching it, and
+ * returns a plain object with an `error` field when it cannot do what was asked.
+ * The Agent and MCP server wrap these results in their own response formats.
  *
- * Functions that already exist in email-helpers.ts (getFullEmail, getFullThread)
- * are reused directly — this module covers the remaining shared operations.
+ * Sending and deleting go one step further: when an agent asks, the mailbox's
+ * policy decides whether it happens, needs a person's approval, or is refused.
  */
 
 import type { EmailFull } from "./schemas";
+import { requestApproval } from "./approvals";
+import { audit } from "./audit";
+import { authorizeMailbox, type AuthorizedMailbox, listAuthorizedMailboxes } from "./authz";
 import {
 	getMailboxStub,
 	getFullEmail,
 	getFullThread,
 	buildQuotedReplyBlock,
 	textToHtml,
-	listMailboxes,
-	generateMessageId,
-	buildReferencesChain,
-	buildThreadingHeaders,
 } from "./email-helpers";
+import { AppError, AuthorizationError } from "./errors";
+import { deleteEmail, isDraft, sendDraft } from "./mail-actions";
+import type { Capability, Principal } from "./principal";
 import { verifyDraft } from "./ai";
-import { sendEmail } from "../email-sender";
 import { Folders } from "../../shared/folders";
+import type { MailboxDO } from "../durableObject";
 import type { Env } from "../types";
 
-// ── Type casts for DO methods not on the base stub type ────────────
-type MailboxSearchStub = {
-	searchEmails: (options: {
-		query: string;
-		folder?: string;
-	}) => Promise<unknown>;
-};
+export interface ToolContext {
+	env: Env;
+	principal: Principal;
+}
 
-type RateLimitStub = {
-	checkSendRateLimit: () => Promise<string | null>;
-};
+export type ToolError = { error: string };
+
+type Target = { mailbox: AuthorizedMailbox; stub: DurableObjectStub<MailboxDO> };
+
+/**
+ * Authorize the caller, then run the tool. Expected failures become a result
+ * the model can read; anything else is a bug and propagates.
+ */
+async function withMailbox<T>(
+	ctx: ToolContext,
+	tool: string,
+	mailboxRef: string,
+	required: Capability[],
+	run: (target: Target) => Promise<T>,
+): Promise<T | ToolError> {
+	try {
+		const mailbox = await authorizeMailbox(ctx.env, ctx.principal, mailboxRef, ...required);
+		return await run({ mailbox, stub: getMailboxStub(ctx.env, mailbox) });
+	} catch (e) {
+		if (!(e instanceof AppError)) throw e;
+		if (e instanceof AuthorizationError) {
+			await audit(ctx.env, ctx.principal, {
+				action: `tool.${tool}`,
+				target: mailboxRef.slice(0, 320),
+				outcome: "denied",
+				detail: e.message,
+			});
+		}
+		return { error: e.message };
+	}
+}
 
 // ── list_mailboxes ─────────────────────────────────────────────────
 
-export async function toolListMailboxes(env: Env) {
-	return listMailboxes(env.BUCKET);
+export async function toolListMailboxes(ctx: ToolContext) {
+	const mailboxes = await listAuthorizedMailboxes(ctx.env, ctx.principal);
+	return mailboxes.map((m) => ({
+		id: m.id,
+		email: m.email,
+		permissions: m.capabilities,
+		sending: m.policy.agentSend,
+		deleting: m.policy.agentDelete,
+	}));
 }
 
 // ── list_emails ────────────────────────────────────────────────────
 
 export async function toolListEmails(
-	env: Env,
-	mailboxId: string,
+	ctx: ToolContext,
+	mailboxRef: string,
 	params: { folder: string; limit: number; page: number },
 ) {
-	const stub = getMailboxStub(env, mailboxId);
-	return stub.getEmails({
-		folder: params.folder,
-		limit: params.limit,
-		page: params.page,
-		sortColumn: "date",
-		sortDirection: "DESC",
-	});
+	return withMailbox(ctx, "list_emails", mailboxRef, ["read"], ({ stub }) =>
+		stub.getEmails({
+			folder: params.folder,
+			limit: params.limit,
+			page: params.page,
+			sortColumn: "date",
+			sortDirection: "DESC",
+		}),
+	);
 }
 
 // ── get_email ──────────────────────────────────────────────────────
 
-export async function toolGetEmail(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	const email = await getFullEmail(stub, emailId);
-	if (!email) return { error: "Email not found" };
-	return email;
+export async function toolGetEmail(ctx: ToolContext, mailboxRef: string, emailId: string) {
+	return withMailbox(ctx, "get_email", mailboxRef, ["read"], async ({ stub }) => {
+		const email = await getFullEmail(stub, emailId);
+		if (!email) throw new AppError(404, "Email not found");
+		return email;
+	});
 }
 
 // ── get_thread ─────────────────────────────────────────────────────
 
-export async function toolGetThread(
-	env: Env,
-	mailboxId: string,
-	threadId: string,
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	return getFullThread(stub, threadId);
+export async function toolGetThread(ctx: ToolContext, mailboxRef: string, threadId: string) {
+	return withMailbox(ctx, "get_thread", mailboxRef, ["read"], ({ stub }) => getFullThread(stub, threadId));
 }
 
 // ── search_emails ──────────────────────────────────────────────────
 
 export async function toolSearchEmails(
-	env: Env,
-	mailboxId: string,
+	ctx: ToolContext,
+	mailboxRef: string,
 	params: { query: string; folder?: string },
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	return (stub as unknown as MailboxSearchStub).searchEmails({
-		query: params.query,
-		folder: params.folder,
-	});
+): Promise<unknown> {
+	return withMailbox<unknown>(ctx, "search_emails", mailboxRef, ["read"], ({ stub }) =>
+		(stub as unknown as { searchEmails(o: { query: string; folder?: string }): Promise<unknown> }).searchEmails({
+			query: params.query,
+			folder: params.folder,
+		}),
+	);
 }
 
-// ── draft_reply ────────────────────────────────────────────────────
+// ── Drafting ───────────────────────────────────────────────────────
+
+/** Clean up a body written by a model and make sure it is HTML. */
+async function prepareBody(
+	env: Env,
+	body: string,
+	options: { isPlainText?: boolean; runVerifyDraft?: boolean },
+): Promise<string> {
+	let processed = body.trim();
+	if (options.runVerifyDraft) {
+		processed = await verifyDraft(env.AI, processed);
+		if (!processed) {
+			throw new AppError(502, "Draft verification failed — body could not be verified. Please try again.");
+		}
+	}
+	return options.isPlainText ? textToHtml(processed) : processed;
+}
+
+interface SavedDraft {
+	draftId: string;
+	threadId: string;
+	recipient: string;
+	subject: string;
+	body: string;
+}
+
+async function saveDraft(
+	{ mailbox, stub }: Target,
+	draft: {
+		to: string;
+		cc?: string | null;
+		bcc?: string | null;
+		subject: string;
+		body: string;
+		inReplyTo?: string | null;
+		references?: string | null;
+		threadId?: string | null;
+	},
+): Promise<SavedDraft> {
+	const draftId = crypto.randomUUID();
+	const threadId = draft.threadId || draftId;
+	const recipient = draft.to.toLowerCase();
+	await stub.createEmail(
+		Folders.DRAFT,
+		{
+			id: draftId,
+			subject: draft.subject,
+			sender: mailbox.email,
+			recipient,
+			cc: draft.cc ?? null,
+			bcc: draft.bcc ?? null,
+			date: new Date().toISOString(),
+			body: draft.body,
+			in_reply_to: draft.inReplyTo || null,
+			email_references: draft.references || null,
+			thread_id: threadId,
+		},
+		[],
+	);
+	return { draftId, threadId, recipient, subject: draft.subject, body: draft.body };
+}
+
+/** Save a reply to an email as a draft, with the original quoted below it. */
+async function saveReplyDraft(
+	target: Target,
+	params: { originalEmailId: string; to: string; subject: string; body: string },
+): Promise<SavedDraft> {
+	const original = (await target.stub.getEmail(params.originalEmailId)) as EmailFull | null;
+	if (!original) throw new AppError(404, "Original email not found");
+	const quoted = buildQuotedReplyBlock({
+		date: original.date,
+		sender: original.sender || params.to,
+		body: original.body ?? undefined,
+	});
+	return saveDraft(target, {
+		to: params.to,
+		subject: params.subject,
+		body: params.body + quoted,
+		inReplyTo: original.id,
+		threadId: original.thread_id || original.id,
+	});
+}
 
 /**
  * Shared draft-reply logic.
  *
- * @param bodyInput - The reply body text. Can be plain text or HTML.
- * @param options.isPlainText - If true, body is treated as plain text and
- *   converted to HTML. If false, body is treated as HTML.
- * @param options.runVerifyDraft - If true, runs AI verifyDraft on the body.
- *   The agent and MCP both do this, but the agent does it on plain text
- *   while MCP does it on HTML.
+ * @param params.body - The reply body. Plain text or HTML, see isPlainText.
+ * @param params.runVerifyDraft - Run the AI clean-up pass on the body first.
  */
 export async function toolDraftReply(
-	env: Env,
-	mailboxId: string,
+	ctx: ToolContext,
+	mailboxRef: string,
 	params: {
 		originalEmailId: string;
 		to: string;
@@ -127,405 +232,237 @@ export async function toolDraftReply(
 		isPlainText?: boolean;
 		runVerifyDraft?: boolean;
 	},
-): Promise<
-	| { status: "draft_saved"; draftId: string; message: string; draft: Record<string, string> }
-	| { error: string }
-> {
-	const stub = getMailboxStub(env, mailboxId);
-
-	// Verify/sanitize if requested
-	let processedBody = params.body.trim();
-	if (params.runVerifyDraft) {
-		const sanitized = await verifyDraft(env.AI, processedBody);
-		if (!sanitized) {
-			return { error: "Draft verification failed — body could not be verified. Please try again." };
-		}
-		processedBody = sanitized;
-	}
-
-	// Convert plain text to HTML if needed
-	if (params.isPlainText) {
-		processedBody = textToHtml(processedBody);
-	}
-
-	const draftId = crypto.randomUUID();
-
-	// Get the original email for thread_id and quoted text
-	const original = (await stub.getEmail(params.originalEmailId)) as EmailFull | null;
-	const threadId = original?.thread_id || params.originalEmailId;
-
-	// Append quoted original message
-	const quotedBlock = original
-		? buildQuotedReplyBlock({
-				date: original.date,
-				sender: original.sender || params.to,
-				body: original.body ?? undefined,
-			})
-		: "";
-	const bodyHtml = processedBody + quotedBlock;
-
-	await stub.createEmail(
-		Folders.DRAFT,
-		{
-			id: draftId,
-			subject: params.subject,
-			sender: mailboxId.toLowerCase(),
-			recipient: params.to.toLowerCase(),
-			date: new Date().toISOString(),
-			body: bodyHtml,
-			in_reply_to: params.originalEmailId,
-			email_references: null,
-			thread_id: threadId,
-		},
-		[],
-	);
-
-	return {
-		status: "draft_saved",
-		draftId,
-		message: "Draft saved to Drafts folder. Review it and confirm to send.",
-		draft: {
-			originalEmailId: params.originalEmailId,
-			to: params.to,
-			subject: params.subject,
-			body: params.isPlainText ? params.body.trim() : bodyHtml,
-		},
-	};
+) {
+	return withMailbox(ctx, "draft_reply", mailboxRef, ["draft"], async (target) => {
+		const body = await prepareBody(ctx.env, params.body, params);
+		const draft = await saveReplyDraft(target, { ...params, body });
+		return {
+			status: "draft_saved",
+			draftId: draft.draftId,
+			message: "Draft saved to Drafts folder. Review it and confirm to send.",
+			draft: {
+				originalEmailId: params.originalEmailId,
+				to: params.to,
+				subject: params.subject,
+				body: params.isPlainText ? params.body.trim() : draft.body,
+			},
+		};
+	});
 }
 
-// ── draft_email (new email, not a reply) ───────────────────────────
-
+/** Draft a new email. With `in_reply_to` it joins that email's thread. */
 export async function toolDraftEmail(
-	env: Env,
-	mailboxId: string,
+	ctx: ToolContext,
+	mailboxRef: string,
 	params: {
 		to: string;
 		subject: string;
 		body: string;
 		isPlainText?: boolean;
 		runVerifyDraft?: boolean;
-		/** Optional in_reply_to for create_draft style */
 		in_reply_to?: string;
-		/** Optional thread_id for create_draft style */
 		thread_id?: string;
 	},
-): Promise<
-	| { status: string; draftId: string; threadId?: string; message: string; draft?: Record<string, string> }
-	| { error: string }
-> {
-	const stub = getMailboxStub(env, mailboxId);
-
-	let processedBody = params.body.trim();
-	if (params.runVerifyDraft) {
-		const sanitized = await verifyDraft(env.AI, processedBody);
-		if (!sanitized) {
-			return { error: "Draft verification failed — body could not be verified. Please try again." };
+) {
+	return withMailbox(ctx, "draft_email", mailboxRef, ["draft"], async (target) => {
+		const body = await prepareBody(ctx.env, params.body, params);
+		let threadId = params.thread_id;
+		if (!threadId && params.in_reply_to) {
+			const original = (await target.stub.getEmail(params.in_reply_to)) as EmailFull | null;
+			threadId = original?.thread_id || params.in_reply_to;
 		}
-		processedBody = sanitized;
-	}
-
-	if (params.isPlainText) {
-		processedBody = textToHtml(processedBody);
-	}
-
-	const draftId = crypto.randomUUID();
-
-	// Resolve thread ID
-	let resolvedThreadId = params.thread_id;
-	if (!resolvedThreadId && params.in_reply_to) {
-		const original = (await stub.getEmail(params.in_reply_to)) as EmailFull | null;
-		resolvedThreadId = original?.thread_id || params.in_reply_to;
-	}
-	if (!resolvedThreadId) {
-		resolvedThreadId = draftId;
-	}
-
-	await stub.createEmail(
-		Folders.DRAFT,
-		{
-			id: draftId,
-			subject: params.subject,
-			sender: mailboxId.toLowerCase(),
-			recipient: (params.to || "").toLowerCase(),
-			date: new Date().toISOString(),
-			body: processedBody,
-			in_reply_to: params.in_reply_to || null,
-			email_references: null,
-			thread_id: resolvedThreadId,
-		},
-		[],
-	);
-
-	return {
-		status: "draft_saved",
-		draftId,
-		threadId: resolvedThreadId,
-		message: "Draft saved to Drafts folder. Review it and confirm to send.",
-		draft: {
+		const draft = await saveDraft(target, {
 			to: params.to,
 			subject: params.subject,
-			body: params.isPlainText ? params.body.trim() : processedBody,
-		},
-	};
+			body,
+			inReplyTo: params.in_reply_to,
+			threadId,
+		});
+		return {
+			status: "draft_saved",
+			draftId: draft.draftId,
+			threadId: draft.threadId,
+			message: "Draft saved to Drafts folder. Review it and confirm to send.",
+			draft: {
+				to: params.to,
+				subject: params.subject,
+				body: params.isPlainText ? params.body.trim() : body,
+			},
+		};
+	});
 }
 
-// ── update_draft ───────────────────────────────────────────────────
-
+/**
+ * Replace a draft with an edited copy. The copy gets a new id, so an approval
+ * given for the old text can never apply to the new text.
+ */
 export async function toolUpdateDraft(
-	env: Env,
-	mailboxId: string,
-	params: {
-		draftId: string;
-		to?: string;
-		subject?: string;
-		bodyHtml?: string;
-	},
-): Promise<
-	| { status: string; newDraftId: string; oldDraftId: string; message: string }
-	| { error: string }
-> {
-	const stub = getMailboxStub(env, mailboxId);
+	ctx: ToolContext,
+	mailboxRef: string,
+	params: { draftId: string; to?: string; subject?: string; bodyHtml?: string },
+) {
+	return withMailbox(ctx, "update_draft", mailboxRef, ["draft"], async (target) => {
+		const old = (await target.stub.getEmail(params.draftId)) as EmailFull | null;
+		if (!isDraft(old)) throw new AppError(404, "Draft not found");
+		const body =
+			params.bodyHtml === undefined
+				? (old.body ?? "")
+				: await prepareBody(ctx.env, params.bodyHtml, { runVerifyDraft: true });
+		const draft = await saveDraft(target, {
+			to: params.to ?? old.recipient,
+			cc: old.cc,
+			bcc: old.bcc,
+			subject: params.subject ?? old.subject,
+			body,
+			inReplyTo: old.in_reply_to,
+			references: old.email_references,
+			threadId: old.thread_id === old.id ? null : old.thread_id,
+		});
+		await deleteEmail(ctx.env, target.mailbox, target.stub, params.draftId);
+		return {
+			status: "draft_updated",
+			newDraftId: draft.draftId,
+			oldDraftId: params.draftId,
+			message: "Draft updated in Drafts folder.",
+		};
+	});
+}
 
-	const oldDraft = (await stub.getEmail(params.draftId)) as EmailFull | null;
-	if (!oldDraft) {
-		return { error: "Draft not found" };
+export async function toolDiscardDraft(ctx: ToolContext, mailboxRef: string, draftId: string) {
+	return withMailbox(ctx, "discard_draft", mailboxRef, ["draft"], async ({ mailbox, stub }) => {
+		const email = (await stub.getEmail(draftId)) as EmailFull | null;
+		if (!email) throw new AppError(404, "Draft not found");
+		if (!isDraft(email)) throw new AppError(400, "Cannot discard: email is not a draft");
+		await deleteEmail(ctx.env, mailbox, stub, draftId);
+		return { status: "discarded", draftId };
+	});
+}
+
+// ── Organizing ─────────────────────────────────────────────────────
+
+export async function toolMarkEmailRead(ctx: ToolContext, mailboxRef: string, emailId: string, read: boolean) {
+	return withMailbox(ctx, "mark_email_read", mailboxRef, ["organize"], async ({ stub }) => {
+		if (!(await stub.updateEmail(emailId, { read }))) throw new AppError(404, "Email not found");
+		return { status: "updated", emailId, read };
+	});
+}
+
+export async function toolMoveEmail(ctx: ToolContext, mailboxRef: string, emailId: string, folderId: string) {
+	return withMailbox(ctx, "move_email", mailboxRef, ["organize"], async ({ stub }) => {
+		if (!(await stub.moveEmail(emailId, folderId))) throw new AppError(400, "Failed to move email");
+		return { status: "moved", emailId, folder: folderId };
+	});
+}
+
+// ── Actions the mailbox's policy decides on ────────────────────────
+
+/**
+ * What the policy says about this caller doing this. People are never gated:
+ * the policy is about what agents do on their own.
+ */
+function policyFor(ctx: ToolContext, mailbox: AuthorizedMailbox, action: "send" | "delete") {
+	if (ctx.principal.type === "user") return "allow";
+	return action === "send" ? mailbox.policy.agentSend : mailbox.policy.agentDelete;
+}
+
+function assertNotForbidden(ctx: ToolContext, mailbox: AuthorizedMailbox, action: "send" | "delete"): void {
+	if (policyFor(ctx, mailbox, action) === "deny") {
+		throw new AuthorizationError(403, `This mailbox does not let agents ${action} email`);
 	}
+}
 
-	// Verify the body BEFORE deleting the old draft to prevent data loss
-	const newDraftId = crypto.randomUUID();
-	const rawBody = params.bodyHtml ?? oldDraft.body ?? "";
-	const verifiedBody = await verifyDraft(env.AI, rawBody);
-
-	if (!verifiedBody) {
-		return { error: "Draft verification failed — keeping existing draft unchanged. Please try again." };
+/** Send a saved draft, or ask for approval, whichever the policy calls for. */
+async function submitDraft(ctx: ToolContext, { mailbox }: Target, draft: { id: string; to: string; subject: string }) {
+	assertNotForbidden(ctx, mailbox, "send");
+	const { principal } = ctx;
+	if (principal.type === "agent" && policyFor(ctx, mailbox, "send") !== "allow") {
+		const approvalId = await requestApproval(ctx.env, principal, mailbox, {
+			action: "send",
+			emailId: draft.id,
+			recipient: draft.to,
+			subject: draft.subject,
+		});
+		return {
+			status: "approval_required" as const,
+			approvalId,
+			draftId: draft.id,
+			message: `Nothing has been sent. A person must approve sending this to ${draft.to}, under Approvals in the mailbox.`,
+		};
 	}
-
-	await stub.deleteEmail(params.draftId);
-	await stub.createEmail(
-		Folders.DRAFT,
-		{
-			id: newDraftId,
-			subject: params.subject ?? oldDraft.subject,
-			sender: mailboxId.toLowerCase(),
-			recipient: (params.to ?? oldDraft.recipient).toLowerCase(),
-			date: new Date().toISOString(),
-			body: verifiedBody,
-			in_reply_to: oldDraft.in_reply_to || null,
-			email_references: oldDraft.email_references || null,
-			thread_id: oldDraft.thread_id || newDraftId,
-		},
-		[],
-	);
-
+	const sent = await sendDraft(ctx.env, principal, mailbox, draft.id);
+	await audit(ctx.env, principal, {
+		action: "email.send",
+		target: `${mailbox.id}/${sent.messageId}`,
+		outcome: "ok",
+		detail: sent.receiptId,
+	});
 	return {
-		status: "draft_updated",
-		newDraftId,
-		oldDraftId: params.draftId,
-		message: "Draft updated in Drafts folder.",
+		status: "sent" as const,
+		messageId: sent.messageId,
+		receiptId: sent.receiptId,
+		message: `Email sent to ${sent.recipient}`,
 	};
 }
 
-// ── mark_email_read ────────────────────────────────────────────────
-
-export async function toolMarkEmailRead(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-	read: boolean,
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	await stub.updateEmail(emailId, { read });
-	return { status: "updated", emailId, read };
+export async function toolSendDraft(ctx: ToolContext, mailboxRef: string, draftId: string) {
+	return withMailbox(ctx, "send_draft", mailboxRef, ["send"], async (target) => {
+		const draft = (await target.stub.getEmail(draftId)) as EmailFull | null;
+		if (!isDraft(draft)) throw new AppError(404, "Draft not found");
+		if (!draft.recipient) throw new AppError(400, "The draft has no recipient");
+		const everyone = [draft.recipient, draft.cc, draft.bcc].filter(Boolean).join(", ");
+		return submitDraft(ctx, target, { id: draftId, to: everyone, subject: draft.subject });
+	});
 }
-
-// ── move_email ─────────────────────────────────────────────────────
-
-export async function toolMoveEmail(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-	folderId: string,
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	const success = await stub.moveEmail(emailId, folderId);
-	if (success) {
-		return { status: "moved", emailId, folder: folderId };
-	}
-	return { error: "Failed to move email" };
-}
-
-// ── discard_draft ──────────────────────────────────────────────────
-
-export async function toolDiscardDraft(
-	env: Env,
-	mailboxId: string,
-	draftId: string,
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	const email = (await stub.getEmail(draftId)) as { folder_id?: string } | null;
-	if (!email) {
-		return { error: "Draft not found" };
-	}
-	if (email.folder_id !== Folders.DRAFT) {
-		return { error: "Cannot discard: email is not a draft" };
-	}
-	await stub.deleteEmail(draftId);
-	return { status: "discarded", draftId };
-}
-
-// ── delete_email ───────────────────────────────────────────────────
-
-export async function toolDeleteEmail(
-	env: Env,
-	mailboxId: string,
-	emailId: string,
-) {
-	const stub = getMailboxStub(env, mailboxId);
-	const result = await stub.deleteEmail(emailId);
-	if (result === null) {
-		return { error: "Email not found", emailId };
-	}
-	return { status: "deleted", emailId };
-}
-
-// ── send_reply ─────────────────────────────────────────────────────
 
 export async function toolSendReply(
-	env: Env,
-	mailboxId: string,
-	params: {
-		originalEmailId: string;
-		to: string;
-		subject: string;
-		bodyHtml: string;
-	},
-): Promise<
-	| { status: "sent"; messageId: string; message: string }
-	| { error: string }
-> {
-	const stub = getMailboxStub(env, mailboxId);
-
-	// Check send rate limit
-	const rateLimitError = await (stub as unknown as RateLimitStub).checkSendRateLimit();
-	if (rateLimitError) {
-		return { error: rateLimitError };
-	}
-
-	const originalEmail = (await stub.getEmail(params.originalEmailId)) as EmailFull | null;
-	if (!originalEmail) {
-		return { error: "Original email not found" };
-	}
-
-	const { originalMsgId, references, threadId } = buildReferencesChain(originalEmail);
-	const fromDomain = mailboxId.split("@")[1];
-	if (!fromDomain) throw new Error("Invalid mailbox email address");
-	const { messageId, outgoingMessageId } = generateMessageId(fromDomain);
-
-	// Verify and append quoted original message
-	const sanitizedBody = await verifyDraft(env.AI, params.bodyHtml);
-	if (!sanitizedBody) {
-		return { error: "Draft verification failed — refusing to send unverified content. Please try again." };
-	}
-	const quotedBlock = buildQuotedReplyBlock({
-		date: originalEmail.date,
-		sender: originalEmail.sender || params.to,
-		body: originalEmail.body ?? undefined,
+	ctx: ToolContext,
+	mailboxRef: string,
+	params: { originalEmailId: string; to: string; subject: string; bodyHtml: string },
+) {
+	return withMailbox(ctx, "send_reply", mailboxRef, ["send"], async (target) => {
+		assertNotForbidden(ctx, target.mailbox, "send");
+		const body = await prepareBody(ctx.env, params.bodyHtml, { runVerifyDraft: true });
+		const draft = await saveReplyDraft(target, { ...params, body });
+		return submitDraft(ctx, target, { id: draft.draftId, to: draft.recipient, subject: draft.subject });
 	});
-	const fullBodyHtml = sanitizedBody + quotedBlock;
-
-	try {
-		await sendEmail(env.EMAIL, {
-			to: params.to,
-			from: mailboxId,
-			subject: params.subject,
-			html: fullBodyHtml,
-			headers: buildThreadingHeaders(originalMsgId, references),
-		});
-	} catch (e) {
-		console.error("Email send failed:", (e as Error).message);
-		return { error: `Failed to send reply: ${(e as Error).message}` };
-	}
-
-	await stub.createEmail(
-		Folders.SENT,
-		{
-			id: messageId,
-			subject: params.subject,
-			sender: mailboxId.toLowerCase(),
-			recipient: params.to.toLowerCase(),
-			date: new Date().toISOString(),
-			body: fullBodyHtml,
-			in_reply_to: originalMsgId,
-			email_references:
-				references.length > 0 ? JSON.stringify(references) : null,
-			thread_id: threadId,
-			message_id: outgoingMessageId,
-		},
-		[],
-	);
-
-	return { status: "sent", messageId, message: `Reply sent to ${params.to}` };
 }
 
-// ── send_email ─────────────────────────────────────────────────────
-
 export async function toolSendEmail(
-	env: Env,
-	mailboxId: string,
-	params: {
-		to: string;
-		subject: string;
-		bodyHtml: string;
-	},
-): Promise<
-	| { status: "sent"; messageId: string; message: string }
-	| { error: string }
-> {
-	const stub = getMailboxStub(env, mailboxId);
+	ctx: ToolContext,
+	mailboxRef: string,
+	params: { to: string; subject: string; bodyHtml: string },
+) {
+	return withMailbox(ctx, "send_email", mailboxRef, ["send"], async (target) => {
+		assertNotForbidden(ctx, target.mailbox, "send");
+		const body = await prepareBody(ctx.env, params.bodyHtml, { runVerifyDraft: true });
+		const draft = await saveDraft(target, { to: params.to, subject: params.subject, body });
+		return submitDraft(ctx, target, { id: draft.draftId, to: draft.recipient, subject: draft.subject });
+	});
+}
 
-	// Check send rate limit
-	const rateLimitError = await (stub as unknown as RateLimitStub).checkSendRateLimit();
-	if (rateLimitError) {
-		return { error: rateLimitError };
-	}
-
-	const fromDomain = mailboxId.split("@")[1];
-	if (!fromDomain) throw new Error("Invalid mailbox email address");
-	const { messageId, outgoingMessageId } = generateMessageId(fromDomain);
-
-	const sanitizedBody = await verifyDraft(env.AI, params.bodyHtml);
-	if (!sanitizedBody) {
-		return { error: "Draft verification failed — refusing to send unverified content. Please try again." };
-	}
-
-	try {
-		await sendEmail(env.EMAIL, {
-			to: params.to,
-			from: mailboxId,
-			subject: params.subject,
-			html: sanitizedBody,
-		});
-	} catch (e) {
-		console.error("Email send failed:", (e as Error).message);
-		return { error: `Failed to send email: ${(e as Error).message}` };
-	}
-
-	await stub.createEmail(
-		Folders.SENT,
-		{
-			id: messageId,
-			subject: params.subject,
-			sender: mailboxId.toLowerCase(),
-			recipient: params.to.toLowerCase(),
-			date: new Date().toISOString(),
-			body: sanitizedBody,
-			in_reply_to: null,
-			email_references: null,
-			thread_id: messageId,
-			message_id: outgoingMessageId,
-		},
-		[],
-	);
-
-	return { status: "sent", messageId, message: `Email sent to ${params.to}` };
+/** Permanently delete an email, or ask for approval to. */
+export async function toolDeleteEmail(ctx: ToolContext, mailboxRef: string, emailId: string) {
+	return withMailbox(ctx, "delete_email", mailboxRef, ["delete"], async ({ mailbox, stub }) => {
+		assertNotForbidden(ctx, mailbox, "delete");
+		const { principal } = ctx;
+		const email = (await stub.getEmail(emailId)) as EmailFull | null;
+		if (!email) throw new AppError(404, "Email not found");
+		if (principal.type === "agent" && policyFor(ctx, mailbox, "delete") !== "allow") {
+			const approvalId = await requestApproval(ctx.env, principal, mailbox, {
+				action: "delete",
+				emailId,
+				recipient: email.sender,
+				subject: email.subject,
+			});
+			return {
+				status: "approval_required" as const,
+				approvalId,
+				emailId,
+				message: "Nothing has been deleted. A person must approve this under Approvals in the mailbox.",
+			};
+		}
+		await deleteEmail(ctx.env, mailbox, stub, emailId);
+		await audit(ctx.env, principal, { action: "email.delete", target: `${mailbox.id}/${emailId}`, outcome: "ok" });
+		return { status: "deleted" as const, emailId };
+	});
 }

@@ -16,13 +16,14 @@ import {
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { FOLDER_DISPLAY_NAMES, Folders } from "shared/folders";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import FolderPicker from "~/components/messages/FolderPicker";
 import MessageRow, { hasUnread } from "~/components/messages/MessageRow";
 import MessageSheets from "~/components/messages/MessageSheets";
 import SearchBox from "~/components/messages/SearchBox";
+import StatusMark from "~/components/StatusMark";
 import { useIsDesktop } from "~/hooks/useIsDesktop";
 import {
 	useDeleteEmail,
@@ -32,6 +33,7 @@ import {
 } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
 import { queryKeys } from "~/queries/keys";
+import { useApprovals, useMailbox } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
 import type { Email } from "~/types";
 
@@ -172,6 +174,9 @@ export default function EmailListRoute() {
 	const totalCount = emailData?.totalCount ?? 0;
 
 	const { data: folders = [] } = useFolders(mailboxId);
+	const { data: mailbox } = useMailbox(mailboxId);
+	const { data: approvals = [] } = useApprovals(mailboxId);
+	const requests = approvals.filter((a) => a.status === "pending").length;
 
 	const folderName = useMemo(() => {
 		if (folder && FOLDER_DISPLAY_NAMES[folder]) return FOLDER_DISPLAY_NAMES[folder];
@@ -306,7 +311,7 @@ export default function EmailListRoute() {
 									{folderName}
 								</h1>
 								<p className="mt-1 truncate font-mono text-sm text-kumo-subtle">
-									{mailboxId}
+									{mailbox?.email}
 								</p>
 							</div>
 							{refreshButton}
@@ -357,8 +362,18 @@ export default function EmailListRoute() {
 								</div>
 							</div>
 							<p className="mt-1 truncate font-mono text-sm text-kumo-subtle">
-								{mailboxId}
+								{mailbox?.email}
 							</p>
+							{requests > 0 && folder === Folders.INBOX && (
+								<Link
+									to={`/mailbox/${mailboxId}/approvals`}
+									className="mt-3 flex min-h-14 items-center gap-3.5 rounded-2xl bg-[var(--night-notice)] px-4 text-base font-semibold text-kumo-default no-underline"
+								>
+									<StatusMark status="needs-you" />
+									{requests} {requests === 1 ? "request needs" : "requests need"}{" "}
+									approval
+								</Link>
+							)}
 						</div>
 					}
 				/>

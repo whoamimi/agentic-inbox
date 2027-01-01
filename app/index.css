@@ -153,6 +153,14 @@ body {
   }
 }
 
+/* Kumo writes failed messages in a fixed red. The icon is enough. */
+[data-toast-icon] {
+  color: #6aacdd;
+}
+[data-toast-title] {
+  color: #eceef1;
+}
+
 /* Touch targets, and 16px inputs so iOS does not zoom in on focus. */
 @media (max-width: 1023px) {
   .touch input,
@@ -162,10 +170,28 @@ body {
     font-size: 16px;
     min-height: 44px;
   }
-  /* Kumo's toasts, lifted clear of the tab bar. */
+  /* Kumo's toasts come in from the top, so they never cover the buttons and
+     tabs at the bottom. Later ones stack downwards. */
   .fixed.top-auto.bottom-4 {
-    bottom: calc(74px + env(safe-area-inset-bottom));
+    top: max(12px, env(safe-area-inset-top));
+    bottom: auto;
     z-index: 20;
+  }
+  .fixed.top-auto.bottom-4 > div {
+    top: 0;
+    bottom: auto;
+    transform-origin: top;
+    --peek: -0.75rem;
+    --shrink: 0;
+    --offset-y: calc(
+      var(--toast-offset-y) + var(--toast-index) * var(--gap) +
+        var(--toast-swipe-movement-y)
+    );
+  }
+  .fixed.top-auto.bottom-4 > div[data-starting-style],
+  .fixed.top-auto.bottom-4
+    > div[data-ending-style]:not([data-swipe-direction]) {
+    transform: translateY(-150%);
   }
   .touch .ProseMirror {
     font-size: 16px;

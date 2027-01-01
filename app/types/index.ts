@@ -16,11 +16,110 @@ export interface MailboxSettings {
 	agentSystemPrompt?: string;
 }
 
+export type Capability = "read" | "draft" | "organize" | "delete" | "send" | "manage";
+
+export type PolicyDecision = "approve" | "allow" | "deny";
+
+export interface MailboxPolicy {
+	agentSend: PolicyDecision;
+	agentDelete: PolicyDecision;
+	autoDraft: boolean;
+}
+
+export interface Alias {
+	address: string;
+	isPrimary: boolean;
+}
+
 export interface Mailbox {
+	/** Never changes. The address can. */
+	id: string;
+	/** The primary address, used for sending. */
+	email: string;
+	name: string;
+	kind: "standard" | "disposable";
+	status: "active" | "suspended";
+	expiresAt: number | null;
+	/** What the signed-in user may do here. */
+	capabilities: Capability[];
+	policy: MailboxPolicy;
+	// Only when a single mailbox is loaded:
+	aliases?: Alias[];
+	settings?: MailboxSettings;
+}
+
+export interface Grant {
+	userId: string;
+	email: string;
+	name: string;
+	capabilities: Capability[];
+}
+
+export interface Approval {
+	id: string;
+	action: "send" | "delete";
+	emailId: string;
+	requesterName: string;
+	recipient: string | null;
+	subject: string | null;
+	status: string;
+	error: string | null;
+	createdAt: number;
+	expiresAt: number;
+	decidedAt: number | null;
+}
+
+export interface Receipt {
+	id: string;
+	from: string;
+	recipients: { to: string[]; cc: string[]; bcc: string[] };
+	status: string;
+	error: string | null;
+	createdAt: number;
+}
+
+export type Role = "owner" | "admin" | "member";
+
+export interface Me {
 	id: string;
 	email: string;
 	name: string;
-	settings?: MailboxSettings;
+	role: Role;
+	via: "access" | "session" | "dev" | "internal";
+	isAdmin: boolean;
+}
+
+export interface Member {
+	id: string;
+	email: string;
+	name: string;
+	role: Role;
+	status: "active" | "disabled";
+}
+
+export interface TenantDomain {
+	domain: string;
+	verified: boolean;
+	record: { type: string; name: string; value: string };
+}
+
+export interface ConnectedAgent {
+	id: string;
+	name: string;
+	scopes: string[];
+	mailboxes: string;
+	userEmail: string;
+	createdAt: number;
+}
+
+export interface AuditEntry {
+	id: string;
+	principal: string;
+	action: string;
+	target: string | null;
+	outcome: string;
+	detail: string | null;
+	createdAt: number;
 }
 
 export interface Email {

@@ -22,7 +22,16 @@ interface Check {
 export function getDraftChecks(
 	draft: Email,
 	conversation: Email[],
-	mailboxEmail: string,
+	{
+		mailboxEmail,
+		canSend,
+		requesterName,
+	}: {
+		mailboxEmail: string;
+		canSend: boolean;
+		/** The agent or app that asked to send this, if one did. */
+		requesterName?: string;
+	},
 ): Check[] {
 	const recipients = [draft.recipient, draft.cc, draft.bcc].flatMap((list) =>
 		splitEmailList(list),
@@ -58,11 +67,19 @@ export function getDraftChecks(
 			title: "Sends as this agent",
 			detail: mailboxEmail,
 		},
-		{
-			status: "needs-you",
-			title: "Your approval",
-			detail: "This draft has not been sent.",
-		},
+		canSend
+			? {
+					status: "needs-you",
+					title: "Your approval",
+					detail: requesterName
+						? `${requesterName} asked to send this.`
+						: "This draft has not been sent.",
+				}
+			: {
+					status: "stopped",
+					title: "Someone else's approval",
+					detail: "You do not have permission to send for this agent.",
+				},
 	];
 }
 
