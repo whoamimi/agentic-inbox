@@ -21,7 +21,7 @@ export default function EmailLinkForm({ intro, submitLabel, sent, onSubmit }: Em
 
 	if (isSent) {
 		return (
-			<p role="status" className="text-sm text-kumo-default">
+			<p role="status" className="text-base leading-normal text-kumo-default">
 				{sent}
 			</p>
 		);
@@ -34,7 +34,7 @@ export default function EmailLinkForm({ intro, submitLabel, sent, onSubmit }: Em
 				setIsSent(true);
 			}}
 		>
-			<p className="text-sm text-kumo-subtle">{intro}</p>
+			<p className="text-base leading-normal text-kumo-subtle">{intro}</p>
 			<Input
 				label="Email"
 				name="email"

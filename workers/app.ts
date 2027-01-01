@@ -65,7 +65,7 @@ app.use("*", async (c, next) => {
 // Sign-in itself has to work for people who are not signed in.
 app.route("/api/auth", authRoutes);
 
-const PUBLIC_PAGES = new Set(["/login", "/signup", "/forgot", "/complete"]);
+const PUBLIC_PAGES = new Set(["/welcome", "/login", "/signup", "/forgot", "/complete"]);
 
 // Every request past this point has a principal, or is a page that shows
 // nobody's data.

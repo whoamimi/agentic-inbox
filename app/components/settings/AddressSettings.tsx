@@ -2,9 +2,9 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Badge, Button, Input } from "@cloudflare/kumo";
+import { Input } from "@cloudflare/kumo";
 import { type FormEvent, useState } from "react";
-import Section, { Row, Rows } from "~/components/Section";
+import Section, { Row, RowButton, Rows } from "~/components/Section";
 import { useAction } from "~/hooks/useAction";
 import { queryKeys } from "~/queries/keys";
 import api from "~/services/api";
@@ -14,6 +14,7 @@ export default function AddressSettings({ mailbox }: { mailbox: Mailbox }) {
 	const [address, setAddress] = useState("");
 	const { run, isBusy } = useAction(queryKeys.mailboxes.all);
 	const canManage = mailbox.capabilities.includes("manage");
+	const aliases = mailbox.aliases ?? [];
 
 	const handleAdd = async (e: FormEvent) => {
 		e.preventDefault();
@@ -23,26 +24,25 @@ export default function AddressSettings({ mailbox }: { mailbox: Mailbox }) {
 	return (
 		<Section
 			title="Addresses"
-			description="Mail to any of these arrives here. New messages are sent from the primary one. The mailbox keeps its contents when its addresses change."
+			meta={aliases.length}
+			description="Mail to any of these reaches this agent. It writes from the primary one. Changing addresses does not touch its mail."
 		>
-			<Rows empty="">
-				{(mailbox.aliases ?? []).map((alias) => (
-					<Row key={alias.address}>
-						<span className="min-w-0 flex-1 break-all">{alias.address}</span>
-						{alias.isPrimary && <Badge variant="secondary">Primary</Badge>}
+			<Rows empty="No addresses.">
+				{aliases.map((alias) => (
+					<Row
+						key={alias.address}
+						title={<span className="font-mono text-[15px] font-normal">{alias.address}</span>}
+						detail={alias.isPrimary ? "Primary" : undefined}
+					>
 						{canManage && !alias.isPrimary && (
 							<>
-								<Button
-									variant="ghost"
-									size="sm"
+								<RowButton
 									disabled={isBusy}
 									onClick={() => run(() => api.setPrimaryAlias(mailbox.id, alias.address), "Primary address changed")}
 								>
 									Make primary
-								</Button>
-								<Button
-									variant="ghost"
-									size="sm"
+								</RowButton>
+								<RowButton
 									disabled={isBusy}
 									aria-label={`Remove ${alias.address}`}
 									onClick={() => {
@@ -52,27 +52,29 @@ export default function AddressSettings({ mailbox }: { mailbox: Mailbox }) {
 									}}
 								>
 									Remove
-								</Button>
+								</RowButton>
 							</>
 						)}
 					</Row>
 				))}
 			</Rows>
 			{canManage && (
-				<form onSubmit={handleAdd} className="mt-4 flex items-end gap-2">
-					<div className="flex-1">
+				<form onSubmit={handleAdd} className="flex items-end gap-2 max-lg:mt-auto">
+					<div className="min-w-0 flex-1">
 						<Input
 							label="Add an address"
+							className="w-full"
 							type="email"
+							autoCapitalize="none"
 							placeholder="sales@example.com"
 							value={address}
 							onChange={(e) => setAddress(e.target.value)}
 							required
 						/>
 					</div>
-					<Button type="submit" variant="secondary" loading={isBusy}>
+					<RowButton type="submit" loading={isBusy}>
 						Add
-					</Button>
+					</RowButton>
 				</form>
 			)}
 		</Section>

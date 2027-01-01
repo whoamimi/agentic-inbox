@@ -2,21 +2,26 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Badge, Button, Input, Loader, Select } from "@cloudflare/kumo";
-import { CaretLeftIcon } from "@phosphor-icons/react";
+import { Input, Loader } from "@cloudflare/kumo";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Link as RouterLink } from "react-router";
-import Section, { Row, Rows } from "~/components/Section";
+import { Link } from "react-router";
+import MobileTabs from "~/components/MobileTabs";
+import Section, { Row, RowButton, Rows, SectionPage } from "~/components/Section";
+import StatusMark from "~/components/StatusMark";
 import { useAction } from "~/hooks/useAction";
+import { useIsDesktop } from "~/hooks/useIsDesktop";
+import { useUIStore } from "~/hooks/useUIStore";
 import { signOut } from "~/lib/auth";
+import { formatDateTime } from "~/lib/utils";
 import { useMe } from "~/queries/account";
 import { queryKeys } from "~/queries/keys";
+import { useMailboxes } from "~/queries/mailboxes";
 import api from "~/services/api";
 import type { Me, Member, Role } from "~/types";
 
 export function meta() {
-	return [{ title: "Account — Agentic Inbox" }];
+	return [{ title: "Account · Mimeus" }];
 }
 
 const ROLE_LABELS: Record<Role, string> = { owner: "Owner", admin: "Administrator", member: "Member" };
@@ -29,30 +34,37 @@ const SCOPE_LABELS: Record<string, string> = {
 	"mail:send": "send",
 };
 
-function ConnectedAgents({ me }: { me: Me }) {
-	const { data: agents = [] } = useQuery({ queryKey: queryKeys.agents, queryFn: () => api.listAgents() });
+const MONO = "font-mono text-[15px] [overflow-wrap:anywhere]";
+
+function ConnectedApps({ me }: { me: Me }) {
+	const { data: apps = [] } = useQuery({ queryKey: queryKeys.agents, queryFn: () => api.listAgents() });
 	const { run, isBusy } = useAction(queryKeys.agents);
 	return (
-		<Section title="Connected agents" description="AI assistants that were given access over MCP.">
-			<Rows empty="None. Connect one from the MCP tab next to a mailbox.">
-				{agents.map((a) => (
-					<Row key={a.id}>
-						<div className="min-w-0 flex-1">
-							<div className="truncate">{a.name}</div>
-							<div className="text-xs text-kumo-subtle break-words">
-								Can {a.scopes.map((s) => SCOPE_LABELS[s] ?? s).join(", ")} in {a.mailboxes || "no mailbox"}
+		<Section
+			title="Connected apps"
+			meta={apps.length}
+			description="AI apps that can use your agents' inboxes over MCP. To connect one, give it this address and choose what it may do."
+		>
+			<p className={`rounded-2xl bg-kumo-control p-4 ${MONO}`}>{`${window.location.origin}/mcp`}</p>
+			<Rows empty="None connected yet.">
+				{apps.map((a) => (
+					<Row
+						key={a.id}
+						title={a.name}
+						detail={
+							<>
+								Can {a.scopes.map((s) => SCOPE_LABELS[s] ?? s).join(", ")} in {a.mailboxes || "no inbox"}
 								{a.userEmail !== me.email && ` for ${a.userEmail}`}
-							</div>
-						</div>
-						<Button
-							variant="ghost"
-							size="sm"
+							</>
+						}
+					>
+						<RowButton
 							disabled={isBusy}
 							aria-label={`Disconnect ${a.name}`}
-							onClick={() => run(() => api.revokeAgent(a.id), "Agent disconnected")}
+							onClick={() => run(() => api.revokeAgent(a.id), "App disconnected")}
 						>
 							Disconnect
-						</Button>
+						</RowButton>
 					</Row>
 				))}
 			</Rows>
@@ -72,59 +84,62 @@ function Domains() {
 
 	return (
 		<Section
-			title="Your domains"
-			description="Prove that a domain is yours to create mailboxes on it. Its mail must also be routed to this server, which the operator sets up."
+			title="Domains"
+			meta={domains.length}
+			description="Prove that a domain is yours to create agents on it. Its mail must also be routed to this server, which the operator sets up."
 		>
 			<Rows empty="No domains added.">
 				{domains.map((d) => (
-					<Row key={d.domain}>
-						<div className="min-w-0 flex-1">
-							<div>{d.domain}</div>
-							{!d.verified && (
-								<div className="text-xs text-kumo-subtle mt-1">
+					<Row
+						key={d.domain}
+						title={
+							<span className="flex items-center gap-2.5">
+								<StatusMark status={d.verified ? "allowed" : "needs-you"} className="size-4" />
+								{d.domain}
+							</span>
+						}
+						detail={
+							d.verified ? (
+								"Verified"
+							) : (
+								<>
 									Add this {d.record.type} record, then verify:
-									<div className="mt-1 font-mono break-all text-kumo-default">{d.record.name}</div>
-									<div className="font-mono break-all text-kumo-default">{d.record.value}</div>
-								</div>
-							)}
-						</div>
-						{d.verified ? (
-							<Badge variant="secondary">Verified</Badge>
-						) : (
-							<Button
-								variant="secondary"
-								size="sm"
-								disabled={isBusy}
-								onClick={() => run(() => api.verifyDomain(d.domain), "Domain verified")}
-							>
+									<span className={`mt-1 block text-kumo-default ${MONO}`}>{d.record.name}</span>
+									<span className={`block text-kumo-default ${MONO}`}>{d.record.value}</span>
+								</>
+							)
+						}
+					>
+						{!d.verified && (
+							<RowButton disabled={isBusy} onClick={() => run(() => api.verifyDomain(d.domain), "Domain verified")}>
 								Verify
-							</Button>
+							</RowButton>
 						)}
-						<Button
-							variant="ghost"
-							size="sm"
+						<RowButton
 							disabled={isBusy}
 							aria-label={`Remove ${d.domain}`}
 							onClick={() => run(() => api.releaseDomain(d.domain), "Domain removed")}
 						>
 							Remove
-						</Button>
+						</RowButton>
 					</Row>
 				))}
 			</Rows>
-			<form onSubmit={handleAdd} className="mt-4 flex items-end gap-2">
-				<div className="flex-1">
+			<form onSubmit={handleAdd} className="flex items-end gap-2 max-lg:mt-auto">
+				<div className="min-w-0 flex-1">
 					<Input
 						label="Add a domain"
+						className="w-full"
 						placeholder="example.com"
+						autoCapitalize="none"
 						value={domain}
 						onChange={(e) => setDomain(e.target.value)}
 						required
 					/>
 				</div>
-				<Button type="submit" variant="secondary" loading={isBusy}>
+				<RowButton type="submit" loading={isBusy}>
 					Add
-				</Button>
+				</RowButton>
 			</form>
 		</Section>
 	);
@@ -140,44 +155,42 @@ function Members({ me }: { me: Me }) {
 	return (
 		<Section
 			title="Members"
-			description="Owners and administrators can use every mailbox. Members can use their own and those shared with them."
+			meta={members.length}
+			description="Owners and administrators can use every agent. Members can use their own and those shared with them."
 		>
 			<Rows empty="">
 				{members.map((m) => (
-					<Row key={m.id}>
-						<div className="min-w-0 flex-1 truncate">
-							{m.email}
-							{m.id === me.id && <span className="text-kumo-subtle"> (you)</span>}
-						</div>
-						{m.status === "disabled" && <Badge variant="secondary">Disabled</Badge>}
-						{canChange ? (
+					<Row
+						key={m.id}
+						title={m.id === me.id ? `${m.email} (you)` : m.email}
+						detail={[canChange ? "" : ROLE_LABELS[m.role], m.status === "disabled" ? "Disabled" : ""]
+							.filter(Boolean)
+							.join(", ")}
+					>
+						{canChange && (
 							<>
-								<Select
+								<select
 									aria-label={`Role of ${m.email}`}
 									value={m.role}
 									disabled={isBusy}
-									onValueChange={(role) => role && update(m, { role: role as Role })}
-									renderValue={(role) => ROLE_LABELS[role as Role]}
+									onChange={(e) => update(m, { role: e.target.value as Role })}
+									className="h-11 rounded-xl border border-solid border-kumo-line bg-kumo-control px-3 text-base text-kumo-default [color-scheme:dark] lg:h-10 lg:text-[15px]"
 								>
 									{(Object.keys(ROLE_LABELS) as Role[]).map((role) => (
-										<Select.Option key={role} value={role}>
+										<option key={role} value={role}>
 											{ROLE_LABELS[role]}
-										</Select.Option>
+										</option>
 									))}
-								</Select>
+								</select>
 								{m.id !== me.id && (
-									<Button
-										variant="ghost"
-										size="sm"
+									<RowButton
 										disabled={isBusy}
 										onClick={() => update(m, { status: m.status === "active" ? "disabled" : "active" })}
 									>
 										{m.status === "active" ? "Disable" : "Enable"}
-									</Button>
+									</RowButton>
 								)}
 							</>
-						) : (
-							<span className="text-kumo-subtle">{ROLE_LABELS[m.role]}</span>
 						)}
 					</Row>
 				))}
@@ -198,26 +211,26 @@ function AuditLog() {
 		<Section
 			title="Activity"
 			description="Changes to access and settings, and what agents did or were refused."
-			action={
-				<Button variant="ghost" size="sm" onClick={() => setIsOpen(!isOpen)}>
-					{isOpen ? "Hide" : "Show"}
-				</Button>
-			}
 		>
+			<RowButton className="self-start" aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)}>
+				{isOpen ? "Hide activity" : "Show activity"}
+			</RowButton>
 			{isOpen &&
 				(entries ? (
 					<Rows empty="Nothing yet.">
 						{entries.map((e) => (
-							<Row key={e.id}>
-								<div className="min-w-0 flex-1 break-words">
-									{e.action}
-									{e.detail && <span className="text-kumo-subtle"> · {e.detail}</span>}
-									<div className="text-xs text-kumo-subtle break-all">
-										{new Date(e.createdAt).toLocaleString()} · {e.principal}
-										{e.target && ` · ${e.target}`}
-									</div>
-								</div>
-								{e.outcome !== "ok" && <Badge variant="secondary">{e.outcome}</Badge>}
+							<Row
+								key={e.id}
+								title={e.action}
+								detail={
+									<>
+										{e.detail && <span className="block text-kumo-strong">{e.detail}</span>}
+										{formatDateTime(e.createdAt)}, {e.principal}
+										{e.target && `, ${e.target}`}
+									</>
+								}
+							>
+								{e.outcome !== "ok" && <span className="text-[15px] text-kumo-strong">{e.outcome}</span>}
 							</Row>
 						))}
 					</Rows>
@@ -229,43 +242,74 @@ function AuditLog() {
 }
 
 export default function AccountRoute() {
+	const isDesktop = useIsDesktop();
 	const { data: me } = useMe();
+	const { data: mailboxes = [] } = useMailboxes();
+	const { currentMailboxId } = useUIStore();
+	const active = mailboxes.filter((m) => m.status === "active");
+	const tabMailbox =
+		active.find((m) => m.id === currentMailboxId) ?? active[0];
+
+	if (isDesktop === null || !me) {
+		return (
+			<div className="flex h-dvh items-center justify-center bg-kumo-recessed">
+				<Loader size="lg" />
+			</div>
+		);
+	}
+
 	return (
-		<div className="min-h-screen bg-kumo-recessed">
-			<div className="mx-auto max-w-2xl px-4 py-8 md:px-6 md:py-16">
-				<RouterLink to="/" className="inline-flex items-center gap-1.5 text-sm text-kumo-subtle no-underline mb-3">
-					<CaretLeftIcon size={14} />
-					Mailboxes
-				</RouterLink>
-				<h1 className="text-2xl font-bold text-kumo-default mb-8">Account</h1>
-				{me ? (
-					<div className="space-y-6">
-						<Section
-							title={me.email}
-							description={ROLE_LABELS[me.role]}
-							action={
-								me.via !== "dev" && (
-									<Button variant="secondary" size="sm" onClick={() => signOut(me)}>
-										Sign out
-									</Button>
-								)
-							}
-						/>
-						<ConnectedAgents me={me} />
-						{me.isAdmin && (
-							<>
-								<Domains />
-								<Members me={me} />
-								<AuditLog />
-							</>
+		<div className="flex h-dvh flex-col overflow-hidden bg-kumo-recessed lg:p-2">
+			{isDesktop && (
+				<header className="px-3 py-2">
+					<Link
+						to="/"
+						aria-label="Mimeus, all agents"
+						className="inline-flex items-center gap-2.5 text-[19px] font-semibold tracking-[-0.01em] text-kumo-default no-underline"
+					>
+						<img src="/mimeus.svg" alt="" className="h-10 w-11" />
+						Mimeus
+					</Link>
+				</header>
+			)}
+			<main className="flex min-h-0 flex-1 flex-col">
+				<SectionPage
+					title="Account"
+					sections={
+						<>
+							<ConnectedApps me={me} />
+							{me.isAdmin && (
+								<>
+									<Domains />
+									<Members me={me} />
+									<AuditLog />
+								</>
+							)}
+						</>
+					}
+				>
+					<div className="flex flex-1 flex-col gap-5 lg:mt-8 lg:flex-row lg:items-center">
+						<div className="flex min-h-[140px] flex-1 items-center justify-center lg:hidden">
+							<img src="/mimeus.svg" alt="" className="w-[min(64vw,34vh)]" />
+						</div>
+						<div className="min-w-0 flex-1">
+							<p className="text-[19px] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]">
+								{me.email}
+							</p>
+							<p className="mt-0.5 text-base text-kumo-subtle">{ROLE_LABELS[me.role]}</p>
+						</div>
+						{me.via !== "dev" && (
+							<RowButton
+								onClick={() => signOut(me)}
+								className="max-lg:h-[54px] max-lg:w-full max-lg:rounded-2xl max-lg:text-[17px]"
+							>
+								Sign out
+							</RowButton>
 						)}
 					</div>
-				) : (
-					<div className="flex justify-center py-20">
-						<Loader size="lg" />
-					</div>
-				)}
-			</div>
+				</SectionPage>
+			</main>
+			{!isDesktop && <MobileTabs mailboxId={tabMailbox?.id} />}
 		</div>
 	);
 }

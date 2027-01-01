@@ -85,7 +85,7 @@ function getServers(env: Env, requestOrigin: string): Servers {
 		servers = {
 			authorization,
 			resource: new OAuthResourceServer<Env, AgentProps>({
-				resourceMetadata: { resource, authorization_servers: [origin], resource_name: "Agentic Inbox" },
+				resourceMetadata: { resource, authorization_servers: [origin], resource_name: "Mimeus" },
 				requiredScopes: ["mail:read"],
 				handler: { fetch: serveMcp },
 				validateToken: (env) => (resource, token) =>
@@ -162,14 +162,17 @@ function page(title: string, body: string, headers: Headers, status = 200): Resp
 	return new Response(
 		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title><style>
-:root{color-scheme:light dark;--line:#8884;--muted:#767676;--accent:#0051c3}
-body{font:15px/1.5 system-ui,sans-serif;max-width:30rem;margin:8vh auto;padding:0 1.25rem}
-h1{font-size:1.35rem;margin:0 0 .75rem}h2{font-size:.95rem;margin:1.5rem 0 .5rem}
-label{display:flex;gap:.6rem;align-items:baseline;padding:.3rem 0}p{margin:.5rem 0}
-.note{color:var(--muted);font-size:.875rem}.warn{border:1px solid #c77700;border-radius:8px;padding:.6rem .8rem;font-size:.875rem}
-code{word-break:break-all}.actions{display:flex;gap:.75rem;margin-top:1.75rem}
-button{font:inherit;padding:.55rem 1.1rem;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+/* The app's Night desk theme. Keep the colors in step with app/index.css. */
+:root{color-scheme:dark;accent-color:#4a96cf}
+body{font:16px/1.5 system-ui,sans-serif;max-width:30rem;margin:0 auto;padding:max(6vh,1.5rem) 1.5rem 2rem;background:#0a0b0d;color:#eceef1}
+h1{font-size:2rem;line-height:1.1;font-weight:500;letter-spacing:-.035em;margin:0 0 1rem;overflow-wrap:anywhere}h2{font-size:1.2rem;letter-spacing:-.015em;margin:2rem 0 .5rem}
+label{display:flex;gap:.8rem;align-items:center;min-height:3rem;border-top:1px solid #262c33;overflow-wrap:anywhere}p{margin:.5rem 0}
+input{width:1.25rem;height:1.25rem;margin:0;flex:none}
+.note{color:#aab3bc;font-size:.95rem}.warn{background:#13293a;border-radius:1rem;padding:.9rem 1.1rem;font-size:.95rem}
+code{word-break:break-all}.actions{display:flex;gap:.65rem;margin-top:2rem}
+button{font:inherit;font-weight:600;flex:1;min-height:3.4rem;border-radius:1rem;border:1px solid #39424b;background:transparent;color:inherit;cursor:pointer}
+button.primary{background:#4a96cf;border-color:#4a96cf;color:#0a0b0d}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid #4a96cf;outline-offset:2px}
 </style></head><body>${body}</body></html>`,
 		{ status, headers },
 	);
@@ -231,11 +234,11 @@ oauthConsentRoutes.get("/authorize", async (c) => {
 ${client.redirectIsLoopback ? '<p class="warn">This goes to an app on your own computer. Continue only if you started connecting it just now.</p>' : ""}
 <form method="post" action="/authorize">
 <input type="hidden" name="handle" value="${escapeHtml(consent.handle)}">
-<h2>In these mailboxes</h2>
-${mailboxes.length > 0 ? mailboxes.map(mailboxRow).join("\n") : '<p class="note">You have no mailboxes yet. Create one first.</p>'}
+<h2>In these inboxes</h2>
+${mailboxes.length > 0 ? mailboxes.map(mailboxRow).join("\n") : '<p class="note">You have no agents yet. Create one first.</p>'}
 <h2>It may</h2>
 ${AGENT_CAPABILITIES.map(scopeRow).join("\n")}
-<p class="note">Sending and deleting also follow each mailbox's agent policy, which asks for your approval every time unless you change it.</p>
+<p class="note">Sending and deleting also follow each agent's rules, which ask for your approval every time unless you change them.</p>
 <div class="actions"><button class="primary" name="decision" value="allow"${mailboxes.length === 0 ? " disabled" : ""}>Allow</button>
 <button name="decision" value="deny">Cancel</button></div></form>`,
 		consent.headers,
@@ -264,7 +267,7 @@ oauthConsentRoutes.post("/authorize", async (c) => {
 		const chosen = form.getAll("mailbox").map(String);
 		// Only mailboxes this user can see now, whatever the form says.
 		const mailboxes = (await listAuthorizedMailboxes(c.env, user)).filter((m) => chosen.includes(m.id));
-		if (mailboxes.length === 0) return errorPage("Choose at least one mailbox.");
+		if (mailboxes.length === 0) return errorPage("Choose at least one inbox.");
 		const wanted = form.getAll("scope").map(String);
 		const scope = AGENT_CAPABILITIES.filter((cap) => cap === "read" || wanted.includes(cap)).map((cap) => `mail:${cap}`);
 

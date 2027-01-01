@@ -9,7 +9,7 @@ import { AuthForm, AuthPage } from "~/components/AuthPage";
 import api from "~/services/api";
 
 export function meta() {
-	return [{ title: "Choose a password — Agentic Inbox" }];
+	return [{ title: "Choose a password · Mimeus" }];
 }
 
 /** Where the links in sign-up and password reset emails lead. */
@@ -28,7 +28,7 @@ export default function CompleteRoute() {
 	if (link === null) {
 		return (
 			<AuthPage title="This link is incomplete">
-				<p className="text-sm text-kumo-subtle">
+				<p className="text-base leading-normal text-kumo-subtle">
 					Open the link from the email again, or{" "}
 					<Link to="/login" className="text-kumo-link">
 						go to sign in

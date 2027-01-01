@@ -94,13 +94,13 @@ export class SendingIdentity {
 		if (!(await usableDomains(env, mailbox.tenantId)).includes(domainOf(mailbox.email))) {
 			throw new AuthorizationError(403, `Sending from ${domainOf(mailbox.email)} is not authorized`);
 		}
-		return new SendingIdentity(mailbox.email, "Agentic Inbox", "system", mailbox.tenantId, null);
+		return new SendingIdentity(mailbox.email, "Mimeus", "system", mailbox.tenantId, null);
 	}
 
 	/** The operator's own address, for sign-up and password emails. */
 	static system(env: Env): SendingIdentity {
 		if (!env.AUTH_EMAIL_FROM) throw new AppError(503, "Email sign-up is not configured");
-		return new SendingIdentity(normalizeAddress(env.AUTH_EMAIL_FROM), "Agentic Inbox", "system", null, null);
+		return new SendingIdentity(normalizeAddress(env.AUTH_EMAIL_FROM), "Mimeus", "system", null, null);
 	}
 }
 

@@ -58,7 +58,7 @@ If you see the app's own sign-in page instead of Access, the two secrets are mis
 
 ## Agent teams
 
-Every mailbox has an assistant. Under Settings > Agent team, describe what it handles and choose which assistant it reports to. For example:
+Every mailbox has an assistant. Under Settings > Team, describe what it handles and choose which assistant it reports to. For example:
 
 ```
 lead@        everything else
@@ -75,7 +75,7 @@ When mail arrives, the assistant does one of three things:
 
 An email never returns to a mailbox it has already been through, so it cannot go round in circles. Only someone who manages both mailboxes can connect them, and a mailbox that is suspended is passed over.
 
-**Telling people.** When an assistant escalates to a person, sets aside a suspicious email, or fails, and when an MCP client asks for approval, the mailbox's owner gets an email at the address they sign in with. At most ten an hour go out per mailbox. Settings > Agent activity lists everything, including why a notice could not be sent.
+**Telling people.** When an assistant escalates to a person, sets aside a suspicious email, or fails, and when an MCP client asks for approval, the mailbox's owner gets an email at the address they sign in with. At most ten an hour go out per mailbox. Settings > Activity lists everything, including why a notice could not be sent.
 
 ## Running on the free plan
 
@@ -95,7 +95,7 @@ Existing mailboxes keep their mail. They are imported into the identity database
 - **Access users no longer see every mailbox.** Imported mailboxes belong to the organization, so only owners and administrators see them until they are shared. Set `ACCESS_DEFAULT_ROLE` to `admin` to keep the old behavior.
 - **MCP clients have to reconnect** through OAuth. Access service tokens no longer work.
 - **Mail to unknown addresses is rejected** instead of dropped.
-- **Agents ask before they send or delete.** Change that per mailbox under Settings.
+- **Agents ask before they send or delete.** Change that per mailbox under Rules.
 - **Mailbox URLs contain an ID** instead of the address. The API still accepts either.
 
 ## Features

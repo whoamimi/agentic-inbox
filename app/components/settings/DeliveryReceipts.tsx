@@ -2,9 +2,10 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Badge } from "@cloudflare/kumo";
 import { useQuery } from "@tanstack/react-query";
 import Section, { Row, Rows } from "~/components/Section";
+import StatusMark from "~/components/StatusMark";
+import { formatDateTime } from "~/lib/utils";
 import { queryKeys } from "~/queries/keys";
 import api from "~/services/api";
 
@@ -25,22 +26,26 @@ export default function DeliveryReceipts({ mailboxId }: { mailboxId: string }) {
 
 	return (
 		<Section
-			title="Recent deliveries"
-			description="“Accepted” means the mail service took the message for delivery. The recipient's server can still refuse it later."
+			title="Deliveries"
+			description="“Accepted” means the mail service took the message. The recipient's server can still refuse it later."
 		>
 			<Rows empty="Nothing has been sent yet.">
 				{receipts.map((r) => (
-					<Row key={r.id}>
-						<div className="min-w-0 flex-1">
-							<div className="truncate">{[...r.recipients.to, ...r.recipients.cc, ...r.recipients.bcc].join(", ")}</div>
-							<div className="text-xs text-kumo-subtle">
-								{new Date(r.createdAt).toLocaleString()} from {r.from}
-							</div>
-							{r.error && <div className="text-xs text-kumo-danger break-words">{r.error}</div>}
-						</div>
-						<Badge variant={r.status === "failed" ? "destructive" : "secondary"}>
+					<Row
+						key={r.id}
+						title={[...r.recipients.to, ...r.recipients.cc, ...r.recipients.bcc].join(", ")}
+						detail={
+							<>
+								{formatDateTime(r.createdAt)} from {r.from}
+								{r.error && <span className="block text-kumo-default">{r.error}</span>}
+							</>
+						}
+					>
+						<span className="flex items-center gap-2 text-[15px] text-kumo-strong">
+							{r.status === "accepted" && <StatusMark status="allowed" className="size-4" />}
+							{r.status === "failed" && <StatusMark status="stopped" className="size-4" />}
 							{STATUS_LABELS[r.status] ?? r.status}
-						</Badge>
+						</span>
 					</Row>
 				))}
 			</Rows>

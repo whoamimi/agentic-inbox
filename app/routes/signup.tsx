@@ -4,12 +4,12 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { AuthPage } from "~/components/AuthPage";
+import { AuthLinks, AuthPage } from "~/components/AuthPage";
 import EmailLinkForm from "~/components/EmailLinkForm";
 import api from "~/services/api";
 
 export function meta() {
-	return [{ title: "Create an account — Agentic Inbox" }];
+	return [{ title: "Create an account · Mimeus" }];
 }
 
 export default function SignupRoute() {
@@ -18,7 +18,7 @@ export default function SignupRoute() {
 	return (
 		<AuthPage title="Create an account">
 			{config && !config.signup ? (
-				<p className="text-sm text-kumo-subtle">Sign-up is closed on this server.</p>
+				<p className="text-base text-kumo-subtle">Sign-up is closed on this server.</p>
 			) : (
 				<EmailLinkForm
 					intro="We will email you a link to choose a password."
@@ -27,11 +27,9 @@ export default function SignupRoute() {
 					onSubmit={api.signUp}
 				/>
 			)}
-			<p className="mt-5 text-sm">
-				<Link to="/login" className="text-kumo-link">
-					Back to sign in
-				</Link>
-			</p>
+			<AuthLinks>
+				<Link to="/login">Back to sign in</Link>
+			</AuthLinks>
 		</AuthPage>
 	);
 }

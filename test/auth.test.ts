@@ -35,6 +35,11 @@ describe("without signing in", () => {
 		expect(page.headers.get("location")).toBe(`/login?next=${encodeURIComponent("/mailbox/mbx_1/emails/inbox?x=1")}`);
 	});
 
+	it("does not ask to sign in for the introduction page", async () => {
+		// Pages are not built in tests, so only the missing redirect tells.
+		expect((await request("/welcome")).headers.get("location")).toBeNull();
+	});
+
 	it("ignores an Access header when Access is not configured", async () => {
 		expect((await request("/api/v1/me", { headers: { "cf-access-jwt-assertion": "x" } })).status).toBe(401);
 	});

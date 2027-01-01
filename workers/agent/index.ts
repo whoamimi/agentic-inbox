@@ -425,7 +425,7 @@ export class EmailAgent extends AIChatAgent<any> {
 			if (await isPromptInjection(env.AI, content)) {
 				console.warn("Skipping auto-draft due to detected prompt injection:", email.emailId);
 				await log("⚠️ Blocked auto-draft creation: the email appears to contain prompt injection or malicious instructions.");
-				await report("blocked", "This email may be trying to give the assistant instructions, or could not be checked. The assistant did nothing with it.");
+				await report("blocked", "This email may be trying to give the agent instructions, or could not be checked. The agent did nothing with it.");
 				return { status: "blocked" };
 			}
 
@@ -440,7 +440,7 @@ export class EmailAgent extends AIChatAgent<any> {
 			if (earlier && (await isPromptInjection(env.AI, earlier))) {
 				console.warn("Skipping auto-draft due to prompt injection in thread context:", email.threadId);
 				await log("⚠️ Blocked auto-draft creation: the thread context appears to contain prompt injection or malicious instructions.");
-				await report("blocked", "An earlier email in this conversation may be trying to give the assistant instructions. The assistant did nothing with it.");
+				await report("blocked", "An earlier email in this conversation may be trying to give the agent instructions. The agent did nothing with it.");
 				return { status: "blocked" };
 			}
 
@@ -451,7 +451,7 @@ export class EmailAgent extends AIChatAgent<any> {
 		} catch (e) {
 			const message = (e as Error).message;
 			console.error("Handling new email failed:", message);
-			await report("failed", `The assistant could not deal with this email: ${message}`);
+			await report("failed", `The agent could not deal with this email: ${message}`);
 			return { status: "error", error: message };
 		}
 	}
@@ -567,11 +567,11 @@ Now call one tool.`;
 		});
 
 		// Some models answer with the reply as text instead of calling the tool.
-		if (!outcome && result.text.trim()) {
+		if (!outcome && result.text.trim() && result.steps.every((s) => s.toolCalls.length === 0)) {
 			const fallback = (await saveReply(result.text)) as { error?: string };
 			if (fallback.error) throw new AppError(502, fallback.error);
 		}
-		if (!outcome) throw new AppError(502, "The model returned nothing");
+		if (!outcome) throw new AppError(502, "The model did not choose what to do");
 		return outcome;
 	}
 }

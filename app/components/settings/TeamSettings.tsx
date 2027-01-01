@@ -2,81 +2,87 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Button, Input, Select } from "@cloudflare/kumo";
+import { Input } from "@cloudflare/kumo";
 import { type FormEvent, useState } from "react";
-import Section, { Row, Rows } from "~/components/Section";
+import Section, { Row, RowButton, Rows } from "~/components/Section";
 import { useAction } from "~/hooks/useAction";
-import { useMailboxes } from "~/queries/mailboxes";
 import { queryKeys } from "~/queries/keys";
+import { useMailboxes } from "~/queries/mailboxes";
 import api from "~/services/api";
 import type { Mailbox } from "~/types";
 
-const A_PERSON = "person";
-
+/** What the agent handles, and which agent it turns to for help. */
 export default function TeamSettings({ mailbox }: { mailbox: Mailbox }) {
 	const { data: mailboxes = [] } = useMailboxes();
 	const { run, isBusy } = useAction(queryKeys.mailboxes.all);
 	const [agentRole, setAgentRole] = useState(mailbox.agentRole);
-	const [reportsTo, setReportsTo] = useState(mailbox.reportsTo ?? A_PERSON);
+	const [reportsTo, setReportsTo] = useState(mailbox.reportsTo ?? "");
 	const canManage = mailbox.capabilities.includes("manage");
 
 	const managers = mailboxes.filter((m) => m.id !== mailbox.id && m.capabilities.includes("manage"));
+	// Someone else may have chosen a mailbox that this person cannot manage.
+	const isHidden = reportsTo !== "" && !managers.some((m) => m.id === reportsTo);
 	const reports = mailboxes.filter((m) => m.reportsTo === mailbox.id);
-	const nameOf = (id: string) =>
-		id === A_PERSON ? "Nobody, it asks a person" : (mailboxes.find((m) => m.id === id)?.email ?? "Another mailbox");
 
 	const handleSave = (e: FormEvent) => {
 		e.preventDefault();
-		run(
-			() => api.updateTeam(mailbox.id, { agentRole, reportsTo: reportsTo === A_PERSON ? null : reportsTo }),
-			"Agent team saved",
-		);
+		run(() => api.updateTeam(mailbox.id, { agentRole, reportsTo: reportsTo || null }), "Team saved");
 	};
 
 	return (
 		<Section
-			title="Agent team"
-			description="The assistant passes new mail down to the assistants that report to it, and up when it needs help. At the top it asks a person. Passing mail on copies it, so people with access to the other mailbox can read it."
+			title="Team"
+			meta={reports.length > 0 ? reports.length : undefined}
+			description="This agent passes new mail to the agents that report to it, and asks the one it reports to for help. Passing mail on copies it, so people who can read the other agent's mail can read it too."
 		>
-			<form onSubmit={handleSave} className="space-y-4">
+			{reports.length > 0 && (
+				<Rows empty="">
+					{reports.map((m) => (
+						<Row
+							key={m.id}
+							title={m.email}
+							detail={`Reports to this agent. ${m.agentRole ? `Handles: ${m.agentRole}` : "Say what it handles in its own settings, so that mail finds it."}`}
+						/>
+					))}
+				</Rows>
+			)}
+			<form onSubmit={handleSave} className="flex flex-col gap-4 max-lg:mt-auto">
 				<Input
-					label="What this assistant handles"
+					label="What this agent handles"
+					className="w-full"
 					placeholder="Invoices, payments and refunds"
 					maxLength={500}
 					value={agentRole}
 					disabled={!canManage}
 					onChange={(e) => setAgentRole(e.target.value)}
 				/>
-				<Select
-					label="Reports to"
-					value={reportsTo}
-					disabled={!canManage}
-					onValueChange={(value) => value && setReportsTo(value as string)}
-					renderValue={(value) => nameOf(value as string)}
-				>
-					{[A_PERSON, ...managers.map((m) => m.id)].map((id) => (
-						<Select.Option key={id} value={id}>
-							{nameOf(id)}
-						</Select.Option>
-					))}
-				</Select>
+				<label className="flex flex-col gap-1.5 text-base font-medium">
+					Reports to
+					<select
+						value={reportsTo}
+						disabled={!canManage}
+						onChange={(e) => setReportsTo(e.target.value)}
+						className="h-11 w-full rounded-xl border border-solid border-kumo-line bg-kumo-control px-3 text-base font-normal text-kumo-default [color-scheme:dark]"
+					>
+						<option value="">A person</option>
+						{managers.map((m) => (
+							<option key={m.id} value={m.id}>
+								{m.email}
+							</option>
+						))}
+						{isHidden && (
+							<option value={reportsTo}>
+								{mailboxes.find((m) => m.id === reportsTo)?.email ?? "An agent you have no access to"}
+							</option>
+						)}
+					</select>
+				</label>
 				{canManage && (
-					<div className="flex justify-end">
-						<Button type="submit" variant="secondary" loading={isBusy}>
-							Save team
-						</Button>
-					</div>
+					<RowButton type="submit" loading={isBusy} className="lg:self-start">
+						Save team
+					</RowButton>
 				)}
 			</form>
-			<h3 className="text-xs font-medium text-kumo-subtle mt-4 mb-2">Reports to this assistant</h3>
-			<Rows empty="No other assistants.">
-				{reports.map((m) => (
-					<Row key={m.id}>
-						<span className="break-all">{m.email}</span>
-						<span className="min-w-0 flex-1 text-kumo-subtle">{m.agentRole || "No description yet"}</span>
-					</Row>
-				))}
-			</Rows>
 		</Section>
 	);
 }

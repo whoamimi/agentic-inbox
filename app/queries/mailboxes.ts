@@ -60,15 +60,6 @@ export function useDeleteMailbox() {
 	});
 }
 
-export function useSetMailboxStatus() {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: ({ mailboxId, status }: { mailboxId: string; status: Mailbox["status"] }) =>
-			api.setMailboxStatus(mailboxId, status),
-		onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.mailboxes.all }),
-	});
-}
-
 export function useApprovals(mailboxId: string | undefined) {
 	return useQuery({
 		queryKey: queryKeys.mailboxes.approvals(mailboxId ?? ""),

@@ -90,7 +90,7 @@ export default function MCPPanel() {
 					<p className="text-xs text-kumo-subtle leading-relaxed">
 						Add this URL to an AI assistant that supports MCP. It
 						opens a page here where you sign in and choose which
-						mailboxes it can use and what it may do. You can
+						inboxes it can use and what it may do. You can
 						disconnect it at any time on your{" "}
 						<RouterLink to="/account" className="text-kumo-link underline">
 							account page

@@ -6,12 +6,12 @@ import { Input } from "@cloudflare/kumo";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { AuthForm, AuthPage } from "~/components/AuthPage";
+import { AuthForm, AuthLinks, AuthPage } from "~/components/AuthPage";
 import { safeNext } from "~/lib/auth";
 import api from "~/services/api";
 
 export function meta() {
-	return [{ title: "Sign in — Agentic Inbox" }];
+	return [{ title: "Sign in · Mimeus" }];
 }
 
 export default function LoginRoute() {
@@ -50,16 +50,10 @@ export default function LoginRoute() {
 					required
 				/>
 			</AuthForm>
-			<div className="mt-5 flex justify-between text-sm">
-				<Link to="/forgot" className="text-kumo-link">
-					Forgot password?
-				</Link>
-				{config?.signup && (
-					<Link to="/signup" className="text-kumo-link">
-						Create an account
-					</Link>
-				)}
-			</div>
+			<AuthLinks>
+				<Link to="/forgot">Forgot password?</Link>
+				{config?.signup && <Link to="/signup">Create an account</Link>}
+			</AuthLinks>
 		</AuthPage>
 	);
 }

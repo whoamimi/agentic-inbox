@@ -125,14 +125,14 @@ authRoutes.post("/signup", async (c) => {
 		if (await hasAccount(c.env, email)) {
 			await sendLink(c, email, {
 				subject: "You already have an account",
-				text: "Someone asked to sign up for Agentic Inbox with this address, but it already has an account. Sign in instead, or ignore this email if it was not you.",
+				text: "Someone asked to sign up for Mimeus with this address, but it already has an account. Sign in instead, or ignore this email if it was not you.",
 				button: "Sign in",
 				link: `${appOrigin(c)}/login`,
 			});
 			return;
 		}
 		await sendLink(c, email, {
-			subject: "Finish signing up for Agentic Inbox",
+			subject: "Finish signing up for Mimeus",
 			text: "Open this link within an hour to choose a password and finish signing up. If you did not ask for this, ignore it and no account is created.",
 			button: "Finish signing up",
 			link: await createLink(c, "signup", email),
@@ -203,7 +203,7 @@ authRoutes.post("/forgot", async (c) => {
 	sendInBackground(c, async () => {
 		if (!(await hasAccount(c.env, email))) return;
 		await sendLink(c, email, {
-			subject: "Reset your Agentic Inbox password",
+			subject: "Reset your Mimeus password",
 			text: "Open this link within an hour to choose a new password. If you did not ask for this, ignore it and nothing changes.",
 			button: "Choose a new password",
 			link: await createLink(c, "reset", email),

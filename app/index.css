@@ -1,9 +1,206 @@
 @source "../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
 @import "@cloudflare/kumo/styles/tailwind";
 @import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@theme {
+  --font-sans: "Geist Variable", Inter, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+
+  /* Kumo's scale is two steps smaller than is comfortable on a phone. */
+  --text-xs: 13px;
+  --text-xs--line-height: 1.4;
+  --text-sm: 14px;
+  --text-sm--line-height: 1.45;
+  --text-base: 16px;
+  --text-base--line-height: 1.45;
+  --text-lg: 18px;
+  --text-lg--line-height: 1.45;
+}
+
+/* Night desk: the app's single dark theme, mapped onto Kumo's tokens. */
+:root[data-mode="dark"] {
+  --night-ground: #0a0b0d;
+  --night-panel: #14171b;
+  --night-notice: #13293a;
+  --night-allowed: #c9d1d8;
+
+  --text-color-kumo-default: #eceef1;
+  --text-color-kumo-inverse: #0a0b0d;
+  --text-color-kumo-strong: #c3cad1;
+  --text-color-kumo-subtle: #aab3bc;
+  --text-color-kumo-inactive: #7f8a94;
+  --text-color-kumo-brand: #4a96cf;
+  --text-color-kumo-link: #4a96cf;
+  --text-color-kumo-success: #c9d1d8;
+  --text-color-kumo-danger: #eceef1;
+  --text-color-kumo-warning: #eceef1;
+
+  --color-kumo-surface: var(--night-ground);
+  --color-kumo-recessed: var(--night-ground);
+  --color-kumo-base: var(--night-panel);
+  --color-kumo-elevated: #1a1e23;
+  --color-kumo-tint: #1d2227;
+  --color-kumo-fill: #22282e;
+  --color-kumo-fill-hover: #2b323a;
+  --color-kumo-overlay: #22282e;
+  --color-kumo-control: #0f1215;
+  --color-kumo-interact: #39424b;
+  --color-kumo-contrast: #eceef1;
+  --color-kumo-line: #262c33;
+  --color-kumo-ring: #39424b;
+  --color-kumo-tip-shadow: transparent;
+  --color-kumo-tip-stroke: #262c33;
+  --color-kumo-brand: #4a96cf;
+  --color-kumo-brand-hover: #6aacdd;
+  --color-kumo-info: #4a96cf;
+  --color-kumo-info-tint: var(--night-notice);
+  --color-kumo-success: #c9d1d8;
+  --color-kumo-success-tint: #22282e;
+  --color-kumo-warning: #c9d1d8;
+  --color-kumo-warning-tint: #22282e;
+  --color-kumo-danger: #39424b;
+  --color-kumo-danger-tint: #22282e;
+}
+
+/* Kumo forces white text on brand buttons. Important rules in an earlier
+   layer win, so this has to live in `base` to restore readable dark text. */
+@layer base {
+  button.bg-kumo-brand,
+  a.bg-kumo-brand {
+    color: var(--text-color-kumo-inverse) !important;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-kumo-brand) !important;
+    outline-offset: 2px;
+  }
+  :is(input, textarea):focus-visible {
+    outline-offset: -1px;
+  }
+  /* The frame around the editor shows focus instead. */
+  .ProseMirror:focus-visible {
+    outline: none !important;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
 
 body {
   margin: 0;
+}
+
+/* ---------- Sheets (phones and tablets) ----------
+   Each panel fills the screen. The next one peeks up from the bottom and
+   slides over the current panel as the finger moves. */
+.sheets {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+  container-type: size;
+  --sheet-peek: 76px;
+}
+.sheets::-webkit-scrollbar {
+  display: none;
+}
+.sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100cqh - var(--sheet-peek));
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  view-timeline: --sheet block;
+}
+.sheet:last-child {
+  min-height: 100cqh;
+}
+.sheet-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--night-ground);
+  transform-origin: 50% 0;
+}
+.sheet-raised {
+  background: var(--night-panel);
+  border-radius: 28px 28px 0 0;
+  box-shadow:
+    0 -1px 0 #39424b,
+    0 -6px 18px rgb(0 0 0 / 0.3);
+}
+@keyframes sheet-hold {
+  to {
+    transform: translateY(calc(100cqh - var(--sheet-peek))) scale(0.92);
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .sheet:not(:last-child) > .sheet-body {
+      animation: sheet-hold linear both;
+      animation-timeline: --sheet;
+      animation-range: exit 0% exit 100%;
+    }
+  }
+}
+
+/* Kumo writes failed messages in a fixed red. The icon is enough. */
+[data-toast-icon] {
+  color: #6aacdd;
+}
+[data-toast-title] {
+  color: #eceef1;
+}
+
+/* Touch targets, and 16px inputs so iOS does not zoom in on focus. */
+@media (max-width: 1023px) {
+  .touch input,
+  .touch textarea,
+  .touch [role="combobox"],
+  [role="dialog"] input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  /* Kumo's toasts come in from the top, so they never cover the buttons and
+     tabs at the bottom. Later ones stack downwards. */
+  .fixed.top-auto.bottom-4 {
+    top: max(12px, env(safe-area-inset-top));
+    bottom: auto;
+    z-index: 20;
+  }
+  .fixed.top-auto.bottom-4 > div {
+    top: 0;
+    bottom: auto;
+    transform-origin: top;
+    --peek: -0.75rem;
+    --shrink: 0;
+    --offset-y: calc(
+      var(--toast-offset-y) + var(--toast-index) * var(--gap) +
+        var(--toast-swipe-movement-y)
+    );
+  }
+  .fixed.top-auto.bottom-4 > div[data-starting-style],
+  .fixed.top-auto.bottom-4
+    > div[data-ending-style]:not([data-swipe-direction]) {
+    transform: translateY(-150%);
+  }
+  .touch .ProseMirror {
+    font-size: 16px;
+  }
+  [role="dialog"] button:not([aria-label]) {
+    min-height: 44px;
+    padding-inline: 16px;
+    font-size: 15px;
+  }
 }
 
 /* TipTap list styles */

@@ -3,12 +3,12 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Link } from "react-router";
-import { AuthPage } from "~/components/AuthPage";
+import { AuthLinks, AuthPage } from "~/components/AuthPage";
 import EmailLinkForm from "~/components/EmailLinkForm";
 import api from "~/services/api";
 
 export function meta() {
-	return [{ title: "Reset your password — Agentic Inbox" }];
+	return [{ title: "Reset your password · Mimeus" }];
 }
 
 export default function ForgotRoute() {
@@ -20,11 +20,9 @@ export default function ForgotRoute() {
 				sent="If that address has an account, a link is on its way. It works for an hour."
 				onSubmit={api.forgotPassword}
 			/>
-			<p className="mt-5 text-sm">
-				<Link to="/login" className="text-kumo-link">
-					Back to sign in
-				</Link>
-			</p>
+			<AuthLinks>
+				<Link to="/login">Back to sign in</Link>
+			</AuthLinks>
 		</AuthPage>
 	);
 }
