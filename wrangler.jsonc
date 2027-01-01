@@ -12,11 +12,20 @@
 		// fetches. The flag keeps those fetches on the public Internet.
 		"global_fetch_strictly_public"
 	],
+	// Only this hostname is behind Cloudflare Access, so the workers.dev URL stays off.
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [
+		{
+			"pattern": "inbox.meoi.app",
+			"custom_domain": true
+		}
+	],
 	"vars": {
 		// Domains with Email Routing pointed at this Worker, comma separated. Anyone
 		// who signs in through Cloudflare Access may create mailboxes on them.
 		// For Access, also set the secrets POLICY_AUD and TEAM_DOMAIN.
-		"DOMAINS": "example.com",
+		"DOMAINS": "meoi.app",
 		// If not empty, the only addresses that may be created on those domains.
 		"EMAIL_ADDRESSES": [],
 		// Role for Access users after the first one, who becomes the owner.
@@ -33,7 +42,7 @@
 		"MAX_MAILBOXES_PER_USER": "5",
 		// The app's own URL, such as https://inbox.example.com. Set this if the Worker
 		// answers on several hostnames. Changing it disconnects MCP clients.
-		"PUBLIC_ORIGIN": ""
+		"PUBLIC_ORIGIN": "https://inbox.meoi.app"
 	},
 	"send_email": [
 		{
@@ -54,13 +63,15 @@
 		{
 			"binding": "IDENTITY_DB",
 			"database_name": "agentic-inbox-identity",
+			"database_id": "05ab0fb9-4527-4bfb-a708-05ad27c4f2b3",
 			"migrations_dir": "migrations"
 		}
 	],
 	// OAuth clients, grants and tokens for MCP. Tokens are stored hashed.
 	"kv_namespaces": [
 		{
-			"binding": "OAUTH_KV"
+			"binding": "OAUTH_KV",
+			"id": "521cfe7e2fc04bdab51e4921d3700fc0"
 		}
 	],
 	"ratelimits": [
