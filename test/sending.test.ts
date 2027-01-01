@@ -208,7 +208,7 @@ describe("agent policy and approvals", () => {
 
 describe("the built-in assistant", () => {
 	const agentStub = () => env.EMAIL_AGENT.get(env.EMAIL_AGENT.idFromName(box.id));
-	const chatCalls = async () => (await env.FAKES.aiCalls()).filter((c) => c.model.includes("kimi"));
+	const chatCalls = async () => (await env.FAKES.aiCalls()).filter((c) => c.model.includes("glm"));
 	/** Wait until the agent has worked through everything that was queued. */
 	const settle = () =>
 		expect
@@ -227,7 +227,7 @@ describe("the built-in assistant", () => {
 		expect(await env.FAKES.sent()).toEqual([]);
 
 		const [chat] = await chatCalls();
-		expect(chat.tools).toEqual(["draft_reply"]);
+		expect(chat.tools).toEqual(["draft_reply", "escalate"]);
 		expect(chat.system).toContain("## Security rules");
 	});
 

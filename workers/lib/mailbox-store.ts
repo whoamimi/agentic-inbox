@@ -17,7 +17,7 @@ export type MailboxKind = "standard" | "disposable";
 export interface MailboxPolicy {
 	agentSend: "approve" | "allow" | "deny";
 	agentDelete: "approve" | "allow" | "deny";
-	/** Draft a reply automatically when mail arrives. */
+	/** Let the agent deal with new mail: draft a reply, pass it on, or ask. */
 	autoDraft: boolean;
 }
 
@@ -42,6 +42,10 @@ export interface MailboxRecord {
 	status: MailboxStatus;
 	createdAt: number;
 	expiresAt: number | null;
+	/** The mailbox whose agent this one's agent reports to. */
+	reportsTo: string | null;
+	/** What this mailbox's agent handles. Shown to the agent above it. */
+	agentRole: string;
 }
 
 interface MailboxRow {
@@ -56,6 +60,8 @@ interface MailboxRow {
 	status: MailboxStatus;
 	created_at: number;
 	expires_at: number | null;
+	reports_to: string | null;
+	agent_role: string;
 }
 
 const SELECT_MAILBOX = `
@@ -87,6 +93,8 @@ function toRecord(row: MailboxRow): MailboxRecord {
 		status: row.status,
 		createdAt: row.created_at,
 		expiresAt: row.expires_at,
+		reportsTo: row.reports_to,
+		agentRole: row.agent_role,
 	};
 }
 
@@ -134,6 +142,16 @@ export async function listTenantMailboxes(env: Env, tenantId: string): Promise<M
 	return results.map(toRecord);
 }
 
+/** Mailboxes whose agents report to this one and can take mail right now. */
+export async function listReports(env: Env, mailbox: MailboxRecord): Promise<MailboxRecord[]> {
+	const { results } = await env.IDENTITY_DB.prepare(
+		`${SELECT_MAILBOX} WHERE m.reports_to = ? AND m.tenant_id = ? AND m.status = 'active' ORDER BY email`,
+	)
+		.bind(mailbox.id, mailbox.tenantId)
+		.all<MailboxRow>();
+	return results.map(toRecord).filter(isUsable);
+}
+
 export interface Alias {
 	address: string;
 	isPrimary: boolean;
@@ -149,19 +167,9 @@ export async function listAliases(env: Env, mailboxId: string): Promise<Alias[]>
 	return results.map((r) => ({ address: r.address, isPrimary: r.is_primary === 1 }));
 }
 
-// ── Attachment storage ─────────────────────────────────────────────
-
 /** Mailboxes imported from the R2 registry kept their Durable Object name. */
 export function isLegacy(mailbox: Pick<MailboxRecord, "id" | "doName">): boolean {
 	return mailbox.doName !== mailbox.id;
-}
-
-/**
- * R2 prefix for a mailbox's attachments. New mailboxes get their own, so that
- * deleting one can sweep everything it stored. Legacy mailboxes share a prefix.
- */
-export function attachmentPrefix(mailbox: Pick<MailboxRecord, "id" | "doName">): string {
-	return isLegacy(mailbox) ? "attachments" : `mbx/${mailbox.id}/attachments`;
 }
 
 // ── Import from the old R2 registry ────────────────────────────────
@@ -178,17 +186,18 @@ let legacyImportDone = false;
  * re-run after a failure; does nothing once it has completed.
  */
 export async function importLegacyMailboxes(env: Env): Promise<void> {
-	if (legacyImportDone) return;
+	const bucket = env.BUCKET;
+	if (legacyImportDone || !bucket) return;
 	const db = env.IDENTITY_DB;
 	const done = await db.prepare("SELECT 1 FROM app_meta WHERE key = ?").bind(LEGACY_IMPORT_KEY).first();
 	if (!done) {
 		let cursor: string | undefined;
 		do {
-			const page = await env.BUCKET.list({ prefix: "mailboxes/", cursor });
+			const page = await bucket.list({ prefix: "mailboxes/", cursor });
 			for (const object of page.objects) {
 				const doName = object.key.slice("mailboxes/".length).replace(/\.json$/, "");
 				if (!doName.includes("@")) continue;
-				const settings = await (await env.BUCKET.get(object.key))?.text();
+				const settings = await (await bucket.get(object.key))?.text();
 				const id = `mbx_${crypto.randomUUID().replace(/-/g, "")}`;
 				const now = Date.now();
 				await db.batch([

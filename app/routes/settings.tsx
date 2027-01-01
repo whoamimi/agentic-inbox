@@ -9,8 +9,10 @@ import { useParams } from "react-router";
 import AgentFace from "~/components/AgentFace";
 import { Sheet, Sheets } from "~/components/Sheets";
 import AddressSettings from "~/components/settings/AddressSettings";
+import AgentActivity from "~/components/settings/AgentActivity";
 import DeliveryReceipts from "~/components/settings/DeliveryReceipts";
 import SuspendSettings from "~/components/settings/SuspendSettings";
+import TeamSettings from "~/components/settings/TeamSettings";
 import { useIsDesktop } from "~/hooks/useIsDesktop";
 import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
 
@@ -72,6 +74,8 @@ export default function SettingsRoute() {
 
 	const sections = (
 		<>
+			<TeamSettings key={mailbox.id} mailbox={mailbox} />
+			<AgentActivity mailboxId={mailbox.id} />
 			<AddressSettings mailbox={mailbox} />
 			<DeliveryReceipts mailboxId={mailbox.id} />
 			{canManage && <SuspendSettings mailbox={mailbox} />}

@@ -5,8 +5,9 @@
 import type { Context } from "hono";
 import type { z } from "zod";
 import { prepareDelivery, SendingIdentity } from "../email-sender";
-import { storeAttachments } from "../lib/attachments";
+import { decodeAttachments } from "../lib/attachments";
 import { domainOf } from "../lib/domains";
+import { recordEvent } from "../lib/events";
 import type { EmailFull } from "../lib/schemas";
 import {
 	generateMessageId,
@@ -61,7 +62,7 @@ async function send(c: AppContext, body: SendRequest, threading: Threading) {
 	);
 
 	try {
-		const attachmentData = await storeAttachments(c.env.BUCKET, mailbox, messageId, attachments);
+		const attachmentData = decodeAttachments(messageId, attachments);
 		const date = new Date().toISOString();
 		await stub.createEmail(
 			Folders.SENT,
@@ -100,7 +101,14 @@ async function send(c: AppContext, body: SendRequest, threading: Threading) {
 	c.executionCtx.waitUntil(
 		delivery
 			.send()
-			.catch((e) => console.error(`Delivery ${delivery.receiptId} failed:`, (e as Error).message)),
+			.catch((e) =>
+				recordEvent(c.env, mailbox, {
+					kind: "failed",
+					emailId: messageId,
+					subject,
+					detail: `Your email to ${join(to)} was not sent. ${(e as Error).message}`,
+				}),
+			),
 	);
 	return c.json({ id: messageId, receiptId: delivery.receiptId, status: "sent" }, 202);
 }

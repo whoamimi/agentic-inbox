@@ -22,7 +22,7 @@ const DECISIONS: Outcome<MailboxPolicy["agentSend"]>[] = [
 ];
 
 const AUTO_DRAFT: Outcome<"on" | "off">[] = [
-	{ value: "on", label: "It drafts a reply", status: "allowed" },
+	{ value: "on", label: "It replies in a draft, passes it on or asks", status: "allowed" },
 	{ value: "off", label: "It waits for you to ask", status: "stopped" },
 ];
 

@@ -24,11 +24,14 @@ export interface SentMessage {
 }
 
 interface TestEnv extends Env {
+	BUCKET: R2Bucket;
 	TEST_MIGRATIONS: D1Migration[];
 	FAKES: {
 		sent(): Promise<SentMessage[]>;
 		aiCalls(): Promise<{ model: string; system: string; text: string; tools: string[] }[]>;
 		failNextSend(reason: string): Promise<void>;
+		/** What the chat model does with emails whose subject contains `subject`. */
+		onEmail(subject: string, tool: string, input: unknown, mailbox?: string): Promise<void>;
 		reset(): Promise<void>;
 	};
 }

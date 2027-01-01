@@ -11,7 +11,7 @@ import type { MailboxDO } from "../durableObject";
 import { sendEmail, SendingIdentity } from "../email-sender";
 import { Folders } from "../../shared/folders";
 import type { Env } from "../types";
-import { attachmentKey } from "./attachments";
+import { deleteLegacyFiles } from "./attachments";
 import { buildReferencesChain, buildThreadingHeaders, generateMessageId, getMailboxStub } from "./email-helpers";
 import { domainOf } from "./domains";
 import { AppError } from "./errors";
@@ -30,22 +30,11 @@ async function cancelApprovals(env: Env, mailboxId: string, emailId: string): Pr
 		.run();
 }
 
-export async function deleteAttachmentFiles(
-	env: Env,
-	mailbox: MailboxRecord,
-	attachments: { id: string; email_id: string; filename: string }[],
-): Promise<void> {
-	// R2 accepts at most 1000 keys per call.
-	for (let i = 0; i < attachments.length; i += 1000) {
-		await env.BUCKET.delete(attachments.slice(i, i + 1000).map((a) => attachmentKey(mailbox, a)));
-	}
-}
-
 /** Delete an email with its attachments. Returns false if there is no such email. */
 export async function deleteEmail(env: Env, mailbox: MailboxRecord, stub: Stub, emailId: string): Promise<boolean> {
 	const attachments = await stub.deleteEmail(emailId);
 	if (attachments === null) return false;
-	await deleteAttachmentFiles(env, mailbox, attachments);
+	await deleteLegacyFiles(env, mailbox, attachments);
 	await cancelApprovals(env, mailbox.id, emailId);
 	return true;
 }

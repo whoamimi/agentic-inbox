@@ -174,4 +174,21 @@ export const mailboxMigrations: Migration[] = [
 		name: "9_add_delivered_to",
 		sql: txn(`ALTER TABLE emails ADD COLUMN delivered_to TEXT;`),
 	},
+	{
+		// The files themselves, split up because a row has a size limit. The trigger
+		// also fires when deleting an email or a folder cascades to attachments.
+		name: "10_add_attachment_content",
+		sql: txn(`
+            CREATE TABLE attachment_chunks (
+                attachment_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                data BLOB NOT NULL,
+                PRIMARY KEY (attachment_id, seq)
+            );
+            CREATE TRIGGER delete_attachment_chunks AFTER DELETE ON attachments
+            BEGIN
+                DELETE FROM attachment_chunks WHERE attachment_id = OLD.id;
+            END;
+        `),
+	},
 ];

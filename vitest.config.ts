@@ -7,7 +7,8 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-worker
 import { defineConfig } from "vitest/config";
 
 // The tests run the real Worker with real D1, KV, R2 and Durable Objects, all
-// local. Only Workers AI and Email Service are replaced, by test/fakes.js.
+// local. R2 is only there for mailboxes from earlier versions. Only Workers AI and
+// Email Service are replaced, by test/fakes.js.
 export default defineConfig(async () => {
 	const migrations = await readD1Migrations(path.join(__dirname, "migrations"));
 	return {

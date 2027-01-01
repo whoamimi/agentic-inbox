@@ -1,6 +1,6 @@
 -- Shared identity database.
 --
--- Mail itself stays in per-mailbox Durable Objects and R2. This database holds
+-- Mail itself stays in per-mailbox Durable Objects. This database holds
 -- who people and agents are, what they may do, which address reaches which
 -- mailbox, and a record of what was sent or approved.
 -- All timestamps are Unix milliseconds. All addresses and domains are lowercase.

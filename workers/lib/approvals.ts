@@ -16,6 +16,7 @@ import { authorizeMailbox } from "./authz";
 import { newId } from "./crypto";
 import { getMailboxStub } from "./email-helpers";
 import { AppError, AuthorizationError } from "./errors";
+import { recordEvent } from "./events";
 import { deleteEmail, sendDraft } from "./mail-actions";
 import type { MailboxRecord } from "./mailbox-store";
 import { type AgentPrincipal, type Principal, principalLabel, type UserPrincipal } from "./principal";
@@ -79,6 +80,7 @@ export async function requestApproval(
 	request: { action: ApprovalAction; emailId: string; recipient?: string | null; subject?: string | null },
 ): Promise<string> {
 	const now = Date.now();
+	const id = newId("apr");
 	// A request that ran out but was not swept yet must not block a new one.
 	await env.IDENTITY_DB.batch([
 		env.IDENTITY_DB.prepare(
@@ -90,7 +92,7 @@ export async function requestApproval(
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(mailbox_id, action, email_id) WHERE status = 'pending' DO NOTHING`,
 		).bind(
-			newId("apr"),
+			id,
 			mailbox.tenantId,
 			mailbox.id,
 			principalLabel(agent),
@@ -115,6 +117,15 @@ export async function requestApproval(
 		outcome: "pending",
 		detail: row.id,
 	});
+	// Whoever is chatting with the built-in assistant sees the request right there.
+	if (row.id === id && agent.kind === "oauth") {
+		await recordEvent(env, mailbox, {
+			kind: "approval",
+			emailId: request.emailId,
+			subject: request.subject,
+			detail: `${agent.name} asks to ${request.action === "send" ? `send this to ${request.recipient}` : "delete this email permanently"}.`,
+		});
+	}
 	return row.id;
 }
 
