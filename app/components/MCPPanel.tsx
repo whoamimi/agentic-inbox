@@ -10,7 +10,7 @@ import {
 	WrenchIcon,
 } from "@phosphor-icons/react";
 import { useState } from "react";
-import { useParams } from "react-router";
+import { Link as RouterLink } from "react-router";
 
 function CopyButton({ text }: { text: string }) {
 	const [copied, setCopied] = useState(false);
@@ -46,12 +46,13 @@ function CopyButton({ text }: { text: string }) {
 }
 
 const TOOLS = [
-	{ name: "list_mailboxes", desc: "List all mailboxes" },
+	{ name: "list_mailboxes", desc: "List the mailboxes you chose" },
 	{ name: "list_emails", desc: "List emails in a folder" },
 	{ name: "get_email", desc: "Read a full email with body" },
 	{ name: "get_thread", desc: "Load a conversation thread" },
 	{ name: "search_emails", desc: "Search emails by query" },
 	{ name: "draft_reply", desc: "Draft a reply to an email" },
+	{ name: "send_draft", desc: "Send a saved draft" },
 	{ name: "send_reply", desc: "Send a reply" },
 	{ name: "send_email", desc: "Send a new email" },
 	{ name: "mark_email_read", desc: "Mark email as read/unread" },
@@ -59,7 +60,6 @@ const TOOLS = [
 ];
 
 export default function MCPPanel() {
-	const { mailboxId } = useParams<{ mailboxId: string }>();
 	const baseUrl =
 		typeof window !== "undefined" ? window.location.origin : "https://your-app.workers.dev";
 	const mcpUrl = `${baseUrl}/mcp`;
@@ -88,10 +88,14 @@ export default function MCPPanel() {
 						</div>
 					</div>
 					<p className="text-xs text-kumo-subtle leading-relaxed">
-						This email agent exposes an MCP server so AI coding
-						assistants can manage your inbox directly — read emails,
-						search, draft replies, and send messages using natural
-						language.
+						Add this URL to an AI assistant that supports MCP. It
+						opens a page here where you sign in and choose which
+						inboxes it can use and what it may do. You can
+						disconnect it at any time on your{" "}
+						<RouterLink to="/account" className="text-kumo-link underline">
+							account page
+						</RouterLink>
+						.
 					</p>
 				</div>
 

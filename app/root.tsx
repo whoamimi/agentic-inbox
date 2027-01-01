@@ -3,14 +3,11 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import {
-	Button,
-	Empty,
 	LinkProvider,
 	Loader,
 	Toasty,
 	TooltipProvider,
 } from "@cloudflare/kumo";
-import { WarningIcon } from "@phosphor-icons/react";
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { forwardRef, useState } from "react";
 import {
@@ -22,6 +19,7 @@ import {
 	Scripts,
 	ScrollRestoration,
 } from "react-router";
+import FullPageMessage from "~/components/FullPageMessage";
 import { ApiError } from "~/services/api";
 import "./index.css";
 
@@ -77,7 +75,7 @@ const KumoLink = forwardRef<
 
 export function Layout({ children }: { children: React.ReactNode }) {
 	return (
-		<html lang="en">
+		<html lang="en" data-mode="dark">
 			<head>
 				<meta charSet="UTF-8" />
 				<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -87,8 +85,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
 					href="/favicon.ico"
 					sizes="48x48 32x32 16x16"
 				/>
-				<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-				<title>Agentic Inbox</title>
+				<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+				<meta name="theme-color" content="#0a0b0d" />
+				<title>Mimeus</title>
 				<Meta />
 				<Links />
 			</head>
@@ -103,7 +102,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 export function HydrateFallback() {
 	return (
-		<div className="flex items-center justify-center h-screen">
+		<div className="flex items-center justify-center h-dvh">
 			<Loader size="lg" />
 		</div>
 	);
@@ -129,10 +128,8 @@ export default function App() {
 export function ErrorBoundary({ error }: { error: unknown }) {
 	let title = "Something went wrong";
 	let description = "An unexpected error occurred. Please try again.";
-	let status: number | null = null;
 
 	if (isRouteErrorResponse(error)) {
-		status = error.status;
 		if (error.status === 404) {
 			title = "Page not found";
 			description =
@@ -145,23 +142,5 @@ export function ErrorBoundary({ error }: { error: unknown }) {
 		description = error.message;
 	}
 
-	return (
-		<div className="flex items-center justify-center min-h-screen p-8">
-			<Empty
-				icon={<WarningIcon size={48} className="text-kumo-inactive" />}
-				title={status === 404 ? "404 — Page not found" : title}
-				description={description}
-				contents={
-					<Button
-						variant="primary"
-						onClick={() => {
-							window.location.href = "/";
-						}}
-					>
-						Go Home
-					</Button>
-				}
-			/>
-		</div>
-	);
+	return <FullPageMessage title={title} description={description} />;
 }

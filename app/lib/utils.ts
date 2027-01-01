@@ -24,6 +24,14 @@ export const formatComposeDate = formatQuotedDate;
 /**
  * Format a byte count as a human-readable file size.
  */
+/** A date and time of day, such as "Jan 8, 2027, 5:45 AM". */
+export function formatDateTime(timestamp: number | string): string {
+	return new Date(timestamp).toLocaleString(undefined, {
+		dateStyle: "medium",
+		timeStyle: "short",
+	});
+}
+
 export function formatBytes(bytes: number, decimals = 1): string {
 	if (bytes === 0) return "0 B";
 	const k = 1024;

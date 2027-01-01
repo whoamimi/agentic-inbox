@@ -1,0 +1,34 @@
+// The Worker's bindings for tests. Same as ../wrangler.jsonc, except that AI and
+// EMAIL come from fakes (see vitest.config.ts) and the vars suit the tests.
+{
+	"name": "agentic-inbox-test",
+	"main": "../workers/app.ts",
+	"compatibility_date": "2025-11-28",
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"vars": {
+		"DOMAINS": "corp.test,shared.test",
+		"EMAIL_ADDRESSES": [],
+		"ACCESS_DEFAULT_ROLE": "member",
+		"SIGNUP_MODE": "open",
+		"AUTH_EMAIL_FROM": "hello@corp.test",
+		"SHARED_DOMAINS": "shared.test",
+		"MAX_MAILBOXES_PER_USER": "5",
+		"PUBLIC_ORIGIN": "",
+		"AUTH_DEV_BYPASS": "off"
+	},
+	"r2_buckets": [{ "binding": "BUCKET", "bucket_name": "test" }],
+	"d1_databases": [
+		{ "binding": "IDENTITY_DB", "database_name": "test", "database_id": "test", "migrations_dir": "../migrations" }
+	],
+	"kv_namespaces": [{ "binding": "OAUTH_KV", "id": "test" }],
+	// High enough to stay out of the way. Limiting is tested with a fake.
+	"ratelimits": [{ "name": "AUTH_RATE_LIMITER", "namespace_id": "1", "simple": { "limit": 10000, "period": 60 } }],
+	"durable_objects": {
+		"bindings": [
+			{ "name": "MAILBOX", "class_name": "MailboxDO" },
+			{ "name": "EMAIL_AGENT", "class_name": "EmailAgent" },
+			{ "name": "EMAIL_MCP", "class_name": "EmailMCP" }
+		]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["MailboxDO", "EmailAgent", "EmailMCP"] }]
+}

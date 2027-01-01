@@ -19,36 +19,71 @@ https://github.com/cloudflare/agentic-inbox/issues/4#issuecomment-4269118513
 
 ### To set up
 
-1. Deploy to Cloudflare. The deploy flow will automatically provision R2, Durable Objects, and Workers AI. You'll be prompted for **DOMAINS**, which is the domain (yourdomain.com) you want to receive emails for (email@yourdomain.com).
+1. Deploy to Cloudflare. The deploy flow provisions R2, D1, KV, Durable Objects, and Workers AI. You'll be prompted for **DOMAINS**, which is the domain (yourdomain.com) you want to receive emails for (email@yourdomain.com).
 
      [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cloudflare/agentic-inbox)
 
-2. **Configure Cloudflare Access** -- Enable [one-click Cloudflare Access](https://developers.cloudflare.com/changelog/post/2025-10-03-one-click-access-for-workers/) on your Worker under Settings > Domains & Routes. The modal will show your `POLICY_AUD` and `TEAM_DOMAIN` values. `TEAM_DOMAIN` can be either your Access team URL or the full `.../cdn-cgi/access/certs` URL. **You must set these as secrets for your Worker.**
-3. **Set up Email Routing** -- In the Cloudflare dashboard, go to your domain > Email Routing and create a catch-all rule that forwards to this Worker
+2. **Set up how people sign in** -- with Cloudflare Access, with public sign-up, or with both. See [Signing in](#signing-in). Until you do, nobody can get in.
+3. **Set up Email Routing** -- In the Cloudflare dashboard, go to your domain > Email Routing and create a catch-all rule that forwards to this Worker. Mail for an address without a mailbox is rejected, so the sender finds out.
 4. **Enable Email Service** -- The worker needs the `send_email` binding to send outbound emails. See [Email Service docs](https://developers.cloudflare.com/email-routing/email-workers/send-email-workers/)
 5. **Create a mailbox** -- Visit your deployed app and create a mailbox for any address on your domain (e.g. `hello@example.com`)
 
+### Signing in
+
+**Cloudflare Access** is for you and your team. Enable [one-click Cloudflare Access](https://developers.cloudflare.com/changelog/post/2025-10-03-one-click-access-for-workers/) on your Worker under Settings > Domains & Routes. The modal shows your `POLICY_AUD` and `TEAM_DOMAIN` values. `TEAM_DOMAIN` can be either your Access team URL or the full `.../cdn-cgi/access/certs` URL. **You must set these as secrets for your Worker.** The first person to sign in becomes the owner, so make sure that is you. Everyone after that gets the role in `ACCESS_DEFAULT_ROLE`.
+
+**Public sign-up** lets anyone with an email address create an account with a password. Each account gets an organization of its own and cannot see anyone else's mail. It is closed by default. To open it, set these in `wrangler.jsonc`:
+
+| Variable | Value |
+|---|---|
+| `SIGNUP_MODE` | `open` |
+| `AUTH_EMAIL_FROM` | Sender of sign-up and password emails, such as `noreply@example.com` |
+| `SHARED_DOMAINS` | Those of your `DOMAINS` that sign-ups may create addresses on. Leave empty to make them bring their own domain |
+| `MAX_MAILBOXES_PER_USER` | Limit for people who signed up. `0` means no limit |
+| `PUBLIC_ORIGIN` | The app's URL, if the Worker answers on more than one hostname |
+
+Access in front of the whole Worker blocks the sign-up pages. To use both, put Access on a separate hostname.
+
+### Connecting AI tools over MCP
+
+Add `https://your-app/mcp` to any MCP client that supports OAuth. It opens a page where you choose which mailboxes the client may use and what it may do. Disconnect it on the Account page.
+
+If Access covers the Worker, MCP clients cannot pass its login page. Add an Access application with a **Bypass** policy for the paths `/mcp`, `/oauth/*` and `/.well-known/oauth-*`. Those paths check OAuth credentials themselves. Leave `/authorize` behind Access: that is where you sign in and give consent.
+
 ### Troubleshooting Access
 
-1. If you see `Invalid or expired Access token`, that usually means `POLICY_AUD` or `TEAM_DOMAIN` secrets are incorrect.
-   * Resolution: [turn Access off and back on for the Worker to get the Access modal again](https://developers.cloudflare.com/changelog/post/2025-10-03-one-click-access-for-workers/), then reset your Worker secrets to the latest `POLICY_AUD` and `TEAM_DOMAIN` values shown there.
-2. If you see `Cloudflare Access must be configured in production`, this application is intentionally enforcing Cloudflare Access so your inbox is not exposed to anyone on the internet.
-   * Resolution: enable Access using [one-click Cloudflare Access for Workers](https://developers.cloudflare.com/changelog/post/2025-10-03-one-click-access-for-workers/), then set the `POLICY_AUD` and `TEAM_DOMAIN` Worker secrets from the modal values.
+If you see `Invalid or expired Access token`, that usually means the `POLICY_AUD` or `TEAM_DOMAIN` secrets are incorrect. [Turn Access off and back on for the Worker to get the Access modal again](https://developers.cloudflare.com/changelog/post/2025-10-03-one-click-access-for-workers/), then reset your Worker secrets to the values shown there.
+
+If you see the app's own sign-in page instead of Access, the two secrets are missing or Access is not enabled on that hostname.
+
+## Upgrading from a version without accounts
+
+Existing mailboxes keep their mail. They are imported into the identity database the first time someone signs in or a message arrives. Before you deploy, create the new D1 database and KV namespace (see [Configuration](#configuration)). Then expect these changes:
+
+- **Access users no longer see every mailbox.** Imported mailboxes belong to the organization, so only owners and administrators see them until they are shared. Set `ACCESS_DEFAULT_ROLE` to `admin` to keep the old behavior.
+- **MCP clients have to reconnect** through OAuth. Access service tokens no longer work.
+- **Mail to unknown addresses is rejected** instead of dropped.
+- **Agents ask before they send or delete.** Change that per mailbox under Rules.
+- **Mailbox URLs contain an ID** instead of the address. The API still accepts either.
 
 ## Features
 
 - **Full email client** — Send and receive emails via Cloudflare Email Routing with a rich text composer, reply/forward threading, folder organization, search, and attachments
 - **Per-mailbox isolation** — Each mailbox runs in its own Durable Object with SQLite storage and R2 for attachments
-- **Built-in AI agent** — Side panel with 9 email tools for reading, searching, drafting, and sending
-- **Auto-draft on new email** — Agent automatically reads inbound emails and generates draft replies, always requiring explicit confirmation before sending
+- **Accounts and sharing** — Sign in with Cloudflare Access or a password. Share a mailbox with read, draft, organize, delete, send, or manage permission
+- **Addresses that can move** — A mailbox has a permanent ID and up to 20 addresses, which can be added, removed, and reassigned. A released address is held back from other organizations for 30 days
+- **Disposable mailboxes** — Give a mailbox a lifetime and it deletes itself, including mail, attachments, and chat history
+- **Delivery receipts** — Every send is recorded with who sent it, from which address, and whether the mail service accepted it
+- **Built-in AI agent** — Side panel with email tools for reading, searching, drafting, and asking to send
+- **Auto-draft on new email** — Agent automatically reads inbound emails and generates draft replies. Sending needs a person's approval unless the mailbox's policy says otherwise
 - **Configurable and persistent** — Custom system prompts per mailbox, persistent chat history, streaming markdown responses, and tool call visibility
 
 ## Stack
 
 - **Frontend:** React 19, React Router v7, Tailwind CSS, Zustand, TipTap, `@cloudflare/kumo`
-- **Backend:** Hono, Cloudflare Workers, Durable Objects (SQLite), R2, Email Routing
+- **Backend:** Hono, Cloudflare Workers, Durable Objects (SQLite), D1, KV, R2, Email Routing
 - **AI Agent:** Cloudflare Agents SDK (`AIChatAgent`), AI SDK v6, Workers AI (`@cf/moonshotai/kimi-k2.5`), `react-markdown` + `remark-gfm`
-- **Auth:** Cloudflare Access JWT validation (required outside local development)
+- **Auth:** Cloudflare Access JWT validation or email and password, OAuth 2.1 for MCP (`@cloudflare/workers-oauth-provider`)
 
 ## Getting Started
 
@@ -57,10 +92,18 @@ npm install
 npm run dev
 ```
 
+Locally you are signed in as the owner. To try the sign-in pages, set `AUTH_DEV_BYPASS=off` in `.dev.vars` and `SIGNUP_MODE` to `open`. Sign-up links are printed to the terminal while `AUTH_EMAIL_FROM` is empty.
+
+```bash
+npm test
+```
+
 ### Configuration
 
 1. Set your domain in `wrangler.jsonc`
-2. Create an R2 bucket named `agentic-inbox`: `wrangler r2 bucket create agentic-inbox`
+2. Create an R2 bucket named `agentic-inbox`: `npx wrangler r2 bucket create agentic-inbox`
+3. Create the identity database with `npx wrangler d1 create agentic-inbox-identity`, and add the ID it prints to the `IDENTITY_DB` entry as `"database_id"`
+4. Create the OAuth store with `npx wrangler kv namespace create agentic-inbox-oauth`, and add the ID it prints to the `OAUTH_KV` entry as `"id"`
 
 ### Deploy
 
@@ -68,15 +111,25 @@ npm run dev
 npm run deploy
 ```
 
+This applies new database migrations first.
+
 ## Prerequisites
 
 - Cloudflare account with a domain
 - [Email Routing](https://developers.cloudflare.com/email-routing/) enabled for receiving
 - [Email Service](https://developers.cloudflare.com/email-service/) enabled for sending
 - [Workers AI](https://developers.cloudflare.com/workers-ai/) enabled (for the agent)
-- [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) configured for deployed/shared environments (required in production)
+- [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) configured, or public sign-up opened
 
-Any user who passes the shared Cloudflare Access policy can access all mailboxes in this app by design. This includes the MCP server at `/mcp` -- external AI tools (Claude Code, Cursor, etc.) connected via MCP can operate on any mailbox by passing a `mailboxId` parameter. There is no per-mailbox authorization; the Cloudflare Access policy is the single trust boundary.
+## Who can do what
+
+- **Organizations** keep data apart. Nobody can see another organization's mailboxes.
+- **Owners and administrators** can use every mailbox in their organization, including reading its mail. **Members** can use the ones they created and those shared with them.
+- **Agents** never have more access than the person they act for has at that moment. MCP clients are limited further to the mailboxes and actions chosen when they were connected. The built-in assistant only reaches its own mailbox.
+- **Agent policy** is set per mailbox and decides whether agents may send or permanently delete: after approval (the default), freely, or never. Only people can approve.
+- **Domains** can be used by an organization once it has proved ownership with a DNS record. The domains in `DOMAINS` belong to the operator's organization.
+
+Inbound mail is delivered by its SMTP envelope recipient, so aliases and BCC work and forged `To` headers have no effect.
 
 ## Architecture
 
@@ -88,9 +141,14 @@ Any user who passes the shared Cloudflare Access policy can access all mailboxes
 └──────┬───────┘     │  /agents/* ──────┼────>┌─────────────────┐
        │             │                  │     │  EmailAgent DO  │
        │ WebSocket   │                  │     │  (AIChatAgent)  │
-       └─────────────┤                  │     │  9 email tools  │
+       └─────────────┤                  │     │  Email tools    │
                      │                  │────>│  Workers AI     │
-                     └──────────────────┘     └─────────────────┘
+                     └────────┬─────────┘     └─────────────────┘
+┌──────────────┐              │
+│  MCP client  │──── /mcp ────┤               ┌─────────────────┐
+│   (OAuth)    │              └──────────────>│  D1: identities │
+└──────────────┘                              │  KV: OAuth      │
+                                              └─────────────────┘
 ```
 
 ## License

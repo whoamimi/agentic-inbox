@@ -5,24 +5,26 @@
 import { Button, Pagination, Tooltip } from "@cloudflare/kumo";
 import {
 	ArchiveIcon,
-	ArrowBendUpLeftIcon,
 	ArrowsClockwiseIcon,
-	EnvelopeOpenIcon,
 	EnvelopeSimpleIcon,
 	FileIcon,
+	MagnifyingGlassIcon,
 	PaperPlaneTiltIcon,
 	PencilSimpleIcon,
-	StarIcon,
 	TrashIcon,
 	TrayIcon,
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router";
-import { Folders } from "shared/folders";
-import { formatListDate } from "shared/dates";
+import { Link, useNavigate, useParams } from "react-router";
+import { FOLDER_DISPLAY_NAMES, Folders } from "shared/folders";
 import MailboxSplitView from "~/components/MailboxSplitView";
-import { getSnippetText } from "~/lib/utils";
+import FolderPicker from "~/components/messages/FolderPicker";
+import MessageRow, { hasUnread } from "~/components/messages/MessageRow";
+import MessageSheets from "~/components/messages/MessageSheets";
+import SearchBox from "~/components/messages/SearchBox";
+import StatusMark from "~/components/StatusMark";
+import { useIsDesktop } from "~/hooks/useIsDesktop";
 import {
 	useDeleteEmail,
 	useEmails,
@@ -31,6 +33,7 @@ import {
 } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
 import { queryKeys } from "~/queries/keys";
+import { useApprovals, useMailbox } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
 import type { Email } from "~/types";
 
@@ -82,20 +85,12 @@ const FOLDER_EMPTY_STATES: Record<
 
 function EmailListSkeleton() {
 	return (
-		<div className="animate-pulse space-y-1 p-2">
-			{Array.from({ length: 8 }).map((_, i) => (
-				<div key={i} className="flex items-center gap-3 px-3 py-3">
-					<div className="w-4 h-4 rounded bg-kumo-fill" />
-					<div className="w-5 h-5 rounded bg-kumo-fill" />
-					<div className="flex-1 space-y-2">
-						<div className="flex items-center gap-2">
-							<div className="h-3 w-24 rounded bg-kumo-fill" />
-							<div className="h-3 w-4 rounded bg-kumo-fill" />
-							<div className="h-3 flex-1 rounded bg-kumo-fill" />
-							<div className="h-3 w-12 rounded bg-kumo-fill" />
-						</div>
-						<div className="h-2.5 w-3/4 rounded bg-kumo-fill" />
-					</div>
+		<div className="flex flex-col gap-1 px-4 motion-safe:animate-pulse">
+			{Array.from({ length: 6 }, (_, i) => (
+				<div key={i} className="flex flex-col gap-2.5 py-4 pl-2">
+					<div className="h-3 w-28 rounded bg-kumo-fill" />
+					<div className="h-3.5 w-4/5 rounded bg-kumo-fill" />
+					<div className="h-3 w-3/5 rounded bg-kumo-fill" />
 				</div>
 			))}
 		</div>
@@ -118,20 +113,20 @@ function FolderEmptyState({
 	};
 
 	return (
-		<div className="flex flex-col items-center justify-center py-24 px-6 text-center">
+		<div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
 			<div className="mb-4">{config.icon}</div>
-			<h3 className="text-base font-semibold text-kumo-default mb-1.5">
+			<h2 className="mb-2 text-[19px] font-semibold tracking-[-0.015em]">
 				{config.title}
-			</h3>
-			<p className="text-sm text-kumo-subtle max-w-xs mb-5">
+			</h2>
+			<p className="mb-6 max-w-xs text-base leading-normal text-kumo-subtle">
 				{config.description}
 			</p>
 			{"showCompose" in config && config.showCompose && (
 				<Button
 					variant="primary"
-					size="sm"
-					icon={<PencilSimpleIcon size={16} />}
+					icon={<PencilSimpleIcon size={17} />}
 					onClick={onCompose}
+					className="h-11 rounded-xl px-5 text-[15px] font-semibold"
 				>
 					Compose
 				</Button>
@@ -153,6 +148,8 @@ export default function EmailListRoute() {
 		startCompose,
 	} = useUIStore();
 	const [page, setPage] = useState(1);
+	const isDesktop = useIsDesktop();
+	const navigate = useNavigate();
 
 	const queryClient = useQueryClient();
 	const updateEmail = useUpdateEmail();
@@ -177,14 +174,16 @@ export default function EmailListRoute() {
 	const totalCount = emailData?.totalCount ?? 0;
 
 	const { data: folders = [] } = useFolders(mailboxId);
+	const { data: mailbox } = useMailbox(mailboxId);
+	const { data: approvals = [] } = useApprovals(mailboxId);
+	const requests = approvals.filter((a) => a.status === "pending").length;
 
 	const folderName = useMemo(() => {
+		if (folder && FOLDER_DISPLAY_NAMES[folder]) return FOLDER_DISPLAY_NAMES[folder];
 		const found = folders.find((f) => f.id === folder);
 		if (found) return found.name;
 		return folder ? folder.charAt(0).toUpperCase() + folder.slice(1) : "Inbox";
 	}, [folders, folder]);
-
-	const isPanelOpen = selectedEmailId !== null || isComposing;
 
 	// Track folder identity to detect folder changes vs page changes
 	const prevFolderRef = useRef<string | undefined>(undefined);
@@ -199,9 +198,7 @@ export default function EmailListRoute() {
 		}
 	}, [mailboxId, folder, closePanel]);
 
-	const toggleStar = (e: React.MouseEvent, email: Email) => {
-		e.preventDefault();
-		e.stopPropagation();
+	const toggleStar = (email: Email) => {
 		if (mailboxId)
 			updateEmail.mutate({
 				mailboxId,
@@ -210,9 +207,7 @@ export default function EmailListRoute() {
 			});
 	};
 
-	const handleDelete = (e: React.MouseEvent, emailId: string) => {
-		e.preventDefault();
-		e.stopPropagation();
+	const handleDelete = (emailId: string) => {
 		if (mailboxId) {
 			const confirmed = window.confirm("Are you sure you want to delete this email?");
 			if (!confirmed) return;
@@ -228,14 +223,6 @@ export default function EmailListRoute() {
 				queryKey: queryKeys.folders.list(mailboxId),
 			});
 		}
-	};
-
-	// Thread-aware helpers
-	const hasUnread = (email: Email): boolean => {
-		if (email.thread_unread_count !== undefined) {
-			return email.thread_unread_count > 0;
-		}
-		return !email.read;
 	};
 
 	const handleRowClick = (email: Email) => {
@@ -256,206 +243,141 @@ export default function EmailListRoute() {
 		}
 	};
 
-	const formatParticipants = (email: Email): string => {
-		if (email.participants) {
-			const names = email.participants
-				.split(",")
-				.map((p) => p.trim().split("@")[0])
-				.filter((name, idx, arr) => arr.indexOf(name) === idx);
-			if (names.length <= 3) return names.join(", ");
-			return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
-		}
-		return email.sender.split("@")[0];
-	};
+	const renderRow = (email: Email) => (
+		<MessageRow
+			key={email.id}
+			email={email}
+			isDesktop={!!isDesktop}
+			isSelected={selectedEmailId === email.id}
+			onOpen={() => handleRowClick(email)}
+			onToggleStar={() => toggleStar(email)}
+			onToggleRead={() => {
+				if (mailboxId)
+					updateEmail.mutate({
+						mailboxId,
+						id: email.id,
+						data: { read: !email.read },
+					});
+			}}
+			onDelete={() => handleDelete(email.id)}
+		/>
+	);
+
+	const empty =
+		isRefreshing && emails.length === 0 ? (
+			<EmailListSkeleton />
+		) : (
+			<FolderEmptyState folder={folder} onCompose={() => startCompose()} />
+		);
+
+	const pagination = totalCount > PAGE_SIZE && (
+		<div className="flex shrink-0 justify-center px-4 py-3">
+			<Pagination
+				page={page}
+				setPage={setPage}
+				perPage={PAGE_SIZE}
+				totalCount={totalCount}
+			/>
+		</div>
+	);
+
+	const refreshButton = (
+		<Tooltip content={isRefreshing ? "Refreshing..." : "Refresh"} side="bottom" asChild>
+			<Button
+				variant="ghost"
+				shape="square"
+				icon={
+					<ArrowsClockwiseIcon
+						size={isDesktop ? 18 : 22}
+						className={isRefreshing ? "motion-safe:animate-spin" : ""}
+					/>
+				}
+				onClick={handleRefresh}
+				disabled={isRefreshing}
+				aria-label="Refresh"
+				className={isDesktop ? "" : "size-11 rounded-full"}
+			/>
+		</Tooltip>
+	);
 
 	return (
-		<MailboxSplitView
-			selectedEmailId={selectedEmailId}
-			isComposing={isComposing}
-		>
-				{/* Folder header */}
-				<div className="flex items-center justify-between px-4 py-3.5 border-b border-kumo-line shrink-0 md:px-5">
-					<h1 className="text-lg font-semibold text-kumo-default">
-						{folderName}
-					</h1>
-					<div className="flex items-center gap-1">
-						{totalCount > 0 && (
-							<span className="text-sm text-kumo-subtle mr-2 hidden sm:inline">
-								{totalCount} conversation{totalCount !== 1 ? "s" : ""}
-							</span>
-						)}
-						<Tooltip
-							content={isRefreshing ? "Refreshing..." : "Refresh"}
-							side="bottom"
-							asChild
-						>
-							<Button
-								variant="ghost"
-								shape="square"
-								size="sm"
-								icon={
-									<ArrowsClockwiseIcon
-										size={18}
-										className={isRefreshing ? "animate-spin" : ""}
-									/>
-								}
-								onClick={handleRefresh}
-								disabled={isRefreshing}
-								aria-label="Refresh"
-							/>
-						</Tooltip>
-					</div>
-				</div>
-
-				{/* Email rows */}
-				<div className="flex-1 overflow-y-auto">
-				{isRefreshing && emails.length === 0 ? (
-					<EmailListSkeleton />
-				) : emails.length > 0 ? (
-						<div>
-							{emails.map((email) => {
-								const isSelected = selectedEmailId === email.id;
-								const snippet = getSnippetText(email.snippet);
-								return (
-									<div
-										key={email.id}
-										role="button"
-										tabIndex={0}
-										onClick={() => handleRowClick(email)}
-										onKeyDown={(e) => {
-											if (e.key === "Enter" || e.key === " ") {
-												e.preventDefault();
-												handleRowClick(email);
-											}
-										}}
-										className={`group flex items-center gap-3 w-full text-left cursor-pointer transition-colors border-b border-kumo-line px-4 py-2.5 md:px-6 md:py-3 ${
-											isPanelOpen ? "md:px-4 md:py-2.5" : ""
-										} ${isSelected ? "bg-kumo-tint" : "hover:bg-kumo-tint"}`}
-									>
-										{/* Unread dot */}
-										<div className="w-2.5 shrink-0 flex justify-center">
-											{hasUnread(email) && (
-												<div className="h-2 w-2 rounded-full bg-kumo-brand" />
-											)}
-										</div>
-
-										{/* Star */}
-										<button
-											type="button"
-											className="shrink-0 p-0.5 bg-transparent border-0 cursor-pointer"
-											onClick={(e) => {
-												e.stopPropagation();
-												toggleStar(e, email);
-											}}
-										>
-											<StarIcon
-												size={16}
-												weight={email.starred ? "fill" : "regular"}
-												className={
-													email.starred
-														? "text-kumo-warning"
-														: "text-kumo-subtle hover:text-kumo-warning"
-												}
-											/>
-										</button>
-
-										{/* Content */}
-										<div className="min-w-0 flex-1">
-											<div className="flex items-center gap-2">
-												<span
-													className={`truncate text-sm ${hasUnread(email) ? "font-semibold text-kumo-default" : "text-kumo-strong"}`}
-												>
-													{formatParticipants(email)}
-												</span>
-												{(email.thread_count ?? 1) > 1 && (
-													<span className="shrink-0 text-xs text-kumo-subtle bg-kumo-fill rounded-full px-1.5 py-0.5 font-medium">
-														{email.thread_count}
-													</span>
-												)}
-												{email.has_draft && (
-													<span className="shrink-0 text-xs text-kumo-destructive font-medium">
-														Draft
-													</span>
-												)}
-												{email.needs_reply && !email.has_draft && (
-													<Tooltip content="Needs reply" asChild>
-														<span className="shrink-0 text-kumo-warning">
-															<ArrowBendUpLeftIcon size={14} weight="bold" />
-														</span>
-													</Tooltip>
-												)}
-												<span className="text-sm text-kumo-subtle shrink-0 ml-auto">
-													{formatListDate(email.date)}
-												</span>
-											</div>
-											<div className="truncate text-sm mt-0.5">
-												<span
-													className={hasUnread(email) ? "font-medium text-kumo-default" : "text-kumo-subtle"}
-												>
-													{email.subject}
-												</span>
-											{snippet && (
-												<span className="text-kumo-subtle font-normal">
-													{" "}&mdash; {snippet}
-												</span>
-											)}
-										</div>
-									</div>
-
-										{/* Hover actions */}
-										<div className="hidden group-hover:flex items-center shrink-0">
-											<Tooltip content={email.read ? "Mark unread" : "Mark read"} asChild>
-												<Button
-													variant="ghost"
-													shape="square"
-													size="sm"
-													icon={email.read ? <EnvelopeSimpleIcon size={14} /> : <EnvelopeOpenIcon size={14} />}
-													onClick={(e) => {
-														e.stopPropagation();
-														if (mailboxId)
-															updateEmail.mutate({
-																mailboxId,
-																id: email.id,
-																data: { read: !email.read },
-															});
-													}}
-													aria-label={email.read ? "Mark unread" : "Mark read"}
-												/>
-											</Tooltip>
-											<Tooltip content="Delete" asChild>
-												<Button
-													variant="ghost"
-													shape="square"
-													size="sm"
-													icon={<TrashIcon size={14} />}
-													onClick={(e) => handleDelete(e, email.id)}
-													aria-label="Delete"
-												/>
-											</Tooltip>
-										</div>
-									</div>
-								);
-							})}
+		<MailboxSplitView selectedEmailId={selectedEmailId} isComposing={isComposing}>
+			{isDesktop ? (
+				<>
+					<div className="flex shrink-0 flex-col gap-4 px-4 pb-3 pt-5">
+						<div className="flex items-start justify-between gap-2 pl-2">
+							<div className="min-w-0">
+								<h1 className="truncate text-[22px] font-semibold leading-tight tracking-[-0.02em]">
+									{folderName}
+								</h1>
+								<p className="mt-1 truncate font-mono text-sm text-kumo-subtle">
+									{mailbox?.email}
+								</p>
+							</div>
+							{refreshButton}
 						</div>
-					) : (
-						<FolderEmptyState
-							folder={folder}
-							onCompose={() => startCompose()}
-						/>
-					)}
-				</div>
-
-				{/* Pagination */}
-				{totalCount > PAGE_SIZE && (
-					<div className="flex justify-center py-3 border-t border-kumo-line shrink-0">
-						<Pagination
-							page={page}
-							setPage={setPage}
-							perPage={PAGE_SIZE}
-							totalCount={totalCount}
-						/>
+						<SearchBox />
 					</div>
-				)}
+					<div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
+						{emails.length > 0 ? emails.map(renderRow) : empty}
+					</div>
+					{pagination}
+				</>
+			) : (
+				<MessageSheets
+					key={`${mailboxId}/${folder}/${page}`}
+					emails={emails}
+					moreTitle="Earlier"
+					renderRow={renderRow}
+					empty={empty}
+					footer={pagination}
+					header={
+						<div className="px-5 pb-2 pt-[max(18px,env(safe-area-inset-top))]">
+							<div className="flex items-center justify-between gap-2">
+								<div className="min-w-0 flex-1">
+									<FolderPicker
+										mailboxId={mailboxId}
+										folder={folder || Folders.INBOX}
+										folders={folders}
+									/>
+								</div>
+								<div className="-mr-2 flex shrink-0">
+									{refreshButton}
+									<Button
+										variant="ghost"
+										shape="square"
+										icon={<MagnifyingGlassIcon size={22} />}
+										onClick={() => navigate(`/mailbox/${mailboxId}/search`)}
+										aria-label="Search"
+										className="size-11 rounded-full"
+									/>
+									<Button
+										variant="ghost"
+										shape="square"
+										icon={<PencilSimpleIcon size={22} />}
+										onClick={() => startCompose()}
+										aria-label="Compose"
+										className="size-11 rounded-full"
+									/>
+								</div>
+							</div>
+							<p className="mt-1 truncate font-mono text-sm text-kumo-subtle">
+								{mailbox?.email}
+							</p>
+							{requests > 0 && folder === Folders.INBOX && (
+								<Link
+									to={`/mailbox/${mailboxId}/approvals`}
+									className="mt-3 flex min-h-14 items-center gap-3.5 rounded-2xl bg-[var(--night-notice)] px-4 text-base font-semibold text-kumo-default no-underline"
+								>
+									<StatusMark status="needs-you" />
+									{requests} {requests === 1 ? "request needs" : "requests need"}{" "}
+									approval
+								</Link>
+							)}
+						</div>
+					}
+				/>
+			)}
 		</MailboxSplitView>
 	);
 }

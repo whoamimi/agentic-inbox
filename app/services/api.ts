@@ -2,7 +2,23 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import type { Email, Folder, Mailbox } from "~/types";
+import type {
+	Alias,
+	Approval,
+	AuditEntry,
+	Capability,
+	ConnectedAgent,
+	Email,
+	Folder,
+	Grant,
+	Mailbox,
+	MailboxPolicy,
+	Me,
+	Member,
+	Receipt,
+	Role,
+	TenantDomain,
+} from "~/types";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -42,6 +58,11 @@ async function request<T>(
 
 		if (!res.ok) {
 			const body = await res.json().catch(() => ({}));
+			// The session ended. Sign in and come back to this page.
+			if (res.status === 401 && !url.startsWith("/api/auth/")) {
+				const { pathname, search } = window.location;
+				window.location.assign(`/login?next=${encodeURIComponent(pathname + search)}`);
+			}
 			throw new ApiError(res.status, body as Record<string, unknown>);
 		}
 
@@ -94,27 +115,81 @@ interface EmailListResponse {
 
 // ---------- API client ----------
 
+/** What the server says about a message it was asked to send. */
+export interface SendResult {
+	id: string;
+	receiptId: string;
+	status: string;
+}
+
 const api = {
+	// Signing in
+	getAuthConfig: () => get<{ signup: boolean; access: boolean }>("/api/auth/config"),
+	signUp: (email: string) => post<void>("/api/auth/signup", { email }),
+	completeSignUp: (token: string, name: string, password: string) =>
+		post<void>("/api/auth/complete", { token, name: name || undefined, password }),
+	logIn: (email: string, password: string) => post<void>("/api/auth/login", { email, password }),
+	logOut: () => post<void>("/api/auth/logout"),
+	forgotPassword: (email: string) => post<void>("/api/auth/forgot", { email }),
+	resetPassword: (token: string, password: string) => post<void>("/api/auth/reset", { token, password }),
+
+	// The signed-in user and their organization
+	getMe: () => get<Me>("/api/v1/me"),
+	listMembers: () => get<Member[]>("/api/v1/members"),
+	updateMember: (id: string, change: { role: Role; status: Member["status"] }) =>
+		put<void>(`/api/v1/members/${id}`, change),
+	listDomains: () => get<TenantDomain[]>("/api/v1/domains"),
+	claimDomain: (domain: string) => post<TenantDomain>("/api/v1/domains", { domain }),
+	verifyDomain: (domain: string) => post<TenantDomain>(`/api/v1/domains/${domain}/verify`),
+	releaseDomain: (domain: string) => del<void>(`/api/v1/domains/${domain}`),
+	listAgents: () => get<ConnectedAgent[]>("/api/v1/agents"),
+	revokeAgent: (id: string) => del<void>(`/api/v1/agents/${id}`),
+	listAudit: () => get<AuditEntry[]>("/api/v1/audit"),
+
 	// Config
 	getConfig: () =>
 		get<{ domains: string[]; emailAddresses: string[] }>("/api/v1/config"),
 
 	// Mailboxes
 	listMailboxes: () => get<Mailbox[]>("/api/v1/mailboxes"),
-	createMailbox: (email: string, name: string, settings?: unknown) =>
-		post<Mailbox>("/api/v1/mailboxes", { email, name, settings }),
+	/** With `ttlSeconds` the mailbox is disposable and deletes itself. */
+	createMailbox: (email: string, name: string, ttlSeconds?: number) =>
+		post<Mailbox>("/api/v1/mailboxes", {
+			email,
+			name,
+			...(ttlSeconds ? { kind: "disposable", ttlSeconds } : {}),
+		}),
 	getMailbox: (mailboxId: string) =>
 		get<Mailbox>(`/api/v1/mailboxes/${mailboxId}`),
 	updateMailbox: (mailboxId: string, settings: unknown) =>
 		put<Mailbox>(`/api/v1/mailboxes/${mailboxId}`, { settings }),
 	deleteMailbox: (mailboxId: string) =>
 		del<void>(`/api/v1/mailboxes/${mailboxId}`),
+	setMailboxStatus: (mailboxId: string, status: Mailbox["status"]) =>
+		put<void>(`/api/v1/mailboxes/${mailboxId}/status`, { status }),
+	updatePolicy: (mailboxId: string, policy: MailboxPolicy) =>
+		put<MailboxPolicy>(`/api/v1/mailboxes/${mailboxId}/policy`, policy),
+	addAlias: (mailboxId: string, address: string) =>
+		post<Alias[]>(`/api/v1/mailboxes/${mailboxId}/aliases`, { address }),
+	setPrimaryAlias: (mailboxId: string, address: string) =>
+		put<Alias[]>(`/api/v1/mailboxes/${mailboxId}/aliases/primary`, { address }),
+	removeAlias: (mailboxId: string, address: string) =>
+		del<Alias[]>(`/api/v1/mailboxes/${mailboxId}/aliases/${encodeURIComponent(address)}`),
+	listGrants: (mailboxId: string) => get<Grant[]>(`/api/v1/mailboxes/${mailboxId}/grants`),
+	setGrant: (mailboxId: string, email: string, capabilities: Capability[]) =>
+		put<void>(`/api/v1/mailboxes/${mailboxId}/grants`, { email, capabilities }),
+	removeGrant: (mailboxId: string, userId: string) =>
+		del<void>(`/api/v1/mailboxes/${mailboxId}/grants/${userId}`),
+	listApprovals: (mailboxId: string) => get<Approval[]>(`/api/v1/mailboxes/${mailboxId}/approvals`),
+	decideApproval: (mailboxId: string, id: string, decision: "approve" | "reject") =>
+		post<Approval>(`/api/v1/mailboxes/${mailboxId}/approvals/${id}/${decision}`),
+	listReceipts: (mailboxId: string) => get<Receipt[]>(`/api/v1/mailboxes/${mailboxId}/receipts`),
 
 	// Emails
 	listEmails: (mailboxId: string, params: Record<string, string>, opts?: { signal?: AbortSignal }) =>
 		get<EmailListResponse | Email[]>(`/api/v1/mailboxes/${mailboxId}/emails`, { params, signal: opts?.signal }),
 	sendEmail: (mailboxId: string, email: unknown) =>
-		post<void>(`/api/v1/mailboxes/${mailboxId}/emails`, email),
+		post<SendResult>(`/api/v1/mailboxes/${mailboxId}/emails`, email),
 	getEmail: (mailboxId: string, id: string, opts?: { signal?: AbortSignal }) =>
 		get<Email>(`/api/v1/mailboxes/${mailboxId}/emails/${id}`, { signal: opts?.signal }),
 	updateEmail: (mailboxId: string, id: string, data: unknown) =>
@@ -141,11 +216,11 @@ const api = {
 			thread_id?: string;
 			draft_id?: string;
 		},
-	) => post<{ draft_id: string }>(`/api/v1/mailboxes/${mailboxId}/drafts`, draft),
+	) => post<{ id: string }>(`/api/v1/mailboxes/${mailboxId}/drafts`, draft),
 	replyToEmail: (mailboxId: string, emailId: string, email: unknown) =>
-		post<void>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/reply`, email),
+		post<SendResult>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/reply`, email),
 	forwardEmail: (mailboxId: string, emailId: string, email: unknown) =>
-		post<void>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/forward`, email),
+		post<SendResult>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/forward`, email),
 
 	// Folders
 	listFolders: (mailboxId: string) =>

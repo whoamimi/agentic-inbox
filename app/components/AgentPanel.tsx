@@ -23,6 +23,7 @@ import { useParams } from "react-router";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useUIStore } from "~/hooks/useUIStore";
+import { useMailbox } from "~/queries/mailboxes";
 import type { UIMessage } from "ai";
 
 const TOOL_LABELS: Record<string, { label: string; icon: React.ReactNode }> = {
@@ -53,6 +54,10 @@ const TOOL_LABELS: Record<string, { label: string; icon: React.ReactNode }> = {
 	discard_draft: {
 		label: "Discarding draft",
 		icon: <TrashIcon size={14} weight="bold" />,
+	},
+	send_draft: {
+		label: "Asking to send",
+		icon: <PaperPlaneTiltIcon size={14} weight="bold" />,
 	},
 	mark_email_read: {
 		label: "Updating status",
@@ -150,7 +155,7 @@ function MessageBubble({
 			<div
 				className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
 					isUser
-						? "bg-kumo-brand text-kumo-inverse"
+						? "bg-[var(--night-notice)] text-kumo-default"
 						: "bg-kumo-fill text-kumo-default"
 				}`}
 			>
@@ -173,7 +178,7 @@ function MessageBubble({
 								key={key}
 								className={`rounded-lg px-3 py-2 text-[13px] leading-relaxed break-words overflow-wrap-anywhere ${
 									isUser
-										? "bg-kumo-brand text-kumo-inverse rounded-br-sm"
+										? "bg-[var(--night-notice)] text-kumo-default rounded-br-sm"
 										: "bg-kumo-elevated text-kumo-default border border-kumo-line rounded-bl-sm overflow-hidden"
 								}`}
 							>
@@ -306,6 +311,7 @@ function AgentChatConnected({
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const [inputValue, setInputValue] = useState("");
 	const { startCompose } = useUIStore();
+	const { data: mailbox } = useMailbox(mailboxId);
 
 	const agent = useAgent({ agent: "EmailAgent", name: mailboxId });
 	const { messages, sendMessage, status, setMessages, stop } =
@@ -432,7 +438,7 @@ function AgentChatConnected({
 											const draftEmail = {
 												id: draftData.id || "",
 												subject: draftData.subject || "",
-												sender: mailboxId,
+												sender: mailbox?.email ?? "",
 												recipient: draftData.to || "",
 												date: new Date().toISOString(),
 												read: true,
@@ -548,7 +554,7 @@ export default function AgentPanel() {
 	if (loadError) {
 		return (
 			<div className="flex flex-col items-center justify-center h-full gap-2 px-4 text-center">
-				<span className="text-xs text-kumo-error">{loadError}</span>
+				<span className="text-xs text-kumo-danger">{loadError}</span>
 			</div>
 		);
 	}

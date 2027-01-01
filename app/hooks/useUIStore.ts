@@ -27,11 +27,9 @@ interface UIState {
 	// Compose options
 	composeOptions: ComposeOptions;
 
-	// Mobile sidebar
-	isSidebarOpen: boolean;
-	openSidebar: () => void;
-	closeSidebar: () => void;
-	toggleSidebar: () => void;
+	// The agent last opened, so the tab bar knows where Inbox and Settings lead
+	currentMailboxId: string | null;
+	setCurrentMailbox: (id: string) => void;
 
 	// Agent panel
 	isAgentPanelOpen: boolean;
@@ -49,8 +47,8 @@ export const useUIStore = create<UIState>((set, get) => ({
 	_previousEmailId: null,
 	composeOptions: { mode: "new", originalEmail: null },
 	isComposeModalOpen: false,
-	isSidebarOpen: false,
-	isAgentPanelOpen: true,
+	currentMailboxId: null,
+	isAgentPanelOpen: false,
 
 	selectEmail: (id) => set({ selectedEmailId: id, isComposing: false }),
 
@@ -64,7 +62,6 @@ export const useUIStore = create<UIState>((set, get) => ({
 				// Keep selectedEmailId when replying/forwarding so the thread stays visible
 				selectedEmailId: isReplyOrForward ? state.selectedEmailId : null,
 				composeOptions: options || { mode: "new", originalEmail: null },
-				isSidebarOpen: false,
 			};
 		}),
 
@@ -78,9 +75,7 @@ export const useUIStore = create<UIState>((set, get) => ({
 			composeOptions: { mode: "new" as const, originalEmail: null },
 		})),
 
-	openSidebar: () => set({ isSidebarOpen: true }),
-	closeSidebar: () => set({ isSidebarOpen: false }),
-	toggleSidebar: () => set({ isSidebarOpen: !get().isSidebarOpen }),
+	setCurrentMailbox: (id) => set({ currentMailboxId: id }),
 
 	toggleAgentPanel: () => set({ isAgentPanelOpen: !get().isAgentPanelOpen }),
 

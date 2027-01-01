@@ -7,6 +7,22 @@
  * Eliminates the triplicated atob → Uint8Array → R2.put pattern.
  */
 import type { Env } from "../types";
+import { attachmentPrefix, type MailboxRecord } from "./mailbox-store";
+
+type AttachmentOwner = Pick<MailboxRecord, "id" | "doName">;
+
+/** R2 key of one attachment. */
+export function attachmentKey(
+	mailbox: AttachmentOwner,
+	attachment: { id: string; email_id: string; filename: string },
+): string {
+	return `${attachmentPrefix(mailbox)}/${attachment.email_id}/${attachment.id}/${attachment.filename}`;
+}
+
+/** Sanitize a filename to prevent path traversal in R2 keys. */
+export function safeFilename(filename: string | null | undefined): string {
+	return (filename || "untitled").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_");
+}
 
 export interface StoredAttachment {
 	id: string;
@@ -23,6 +39,7 @@ export interface StoredAttachment {
  */
 export async function storeAttachments(
 	bucket: Env["BUCKET"],
+	mailbox: AttachmentOwner,
 	emailId: string,
 	attachments?: {
 		content: string;
@@ -37,16 +54,15 @@ export async function storeAttachments(
 	const results: StoredAttachment[] = [];
 	for (const att of attachments) {
 		const attachmentId = crypto.randomUUID();
-		// Sanitize filename to prevent path traversal in R2 keys
-		const safeFilename = (att.filename || "untitled").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_");
-		const key = `attachments/${emailId}/${attachmentId}/${safeFilename}`;
+		const filename = safeFilename(att.filename);
+		const key = attachmentKey(mailbox, { id: attachmentId, email_id: emailId, filename });
 		const binaryStr = atob(att.content);
 		const bytes = Uint8Array.from(binaryStr, (c) => c.charCodeAt(0));
 		await bucket.put(key, bytes);
 		results.push({
 			id: attachmentId,
 			email_id: emailId,
-			filename: safeFilename,
+			filename,
 			mimetype: att.type,
 			size: bytes.byteLength,
 			content_id: att.contentId || null,

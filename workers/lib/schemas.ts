@@ -35,6 +35,7 @@ export interface EmailFull extends EmailMetadata {
 	body?: string | null;
 	message_id?: string | null;
 	raw_headers?: string | null;
+	delivered_to?: string | null;
 	attachments?: AttachmentInfo[];
 }
 

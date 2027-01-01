@@ -7,14 +7,42 @@
 		"enabled": true
 	},
 	"compatibility_flags": [
-		"nodejs_compat"
+		"nodejs_compat",
+		// Lets MCP clients identify themselves by an https URL, which this Worker
+		// fetches. The flag keeps those fetches on the public Internet.
+		"global_fetch_strictly_public"
+	],
+	// Only this hostname is behind Cloudflare Access, so the workers.dev URL stays off.
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [
+		{
+			"pattern": "app.mimeus.com",
+			"custom_domain": true
+		}
 	],
 	"vars": {
-		// Production deploys must also define POLICY_AUD and TEAM_DOMAIN.
-		// TEAM_DOMAIN may be the base Access URL or the full /cdn-cgi/access/certs URL.
-		// The worker now fails closed outside local development if Access is not configured.
-		"DOMAINS": "example.com",
-		"EMAIL_ADDRESSES": []
+		// Domains with Email Routing pointed at this Worker, comma separated. Anyone
+		// who signs in through Cloudflare Access may create mailboxes on them.
+		// For Access, also set the secrets POLICY_AUD and TEAM_DOMAIN.
+		"DOMAINS": "mimeus.com",
+		// If not empty, the only addresses that may be created on those domains.
+		"EMAIL_ADDRESSES": [],
+		// Role for Access users after the first one, who becomes the owner.
+		"ACCESS_DEFAULT_ROLE": "member",
+
+		// "open" lets anyone with an email address sign up. Each sign-up gets its own
+		// organization, which cannot see anyone else's mail. Needs AUTH_EMAIL_FROM.
+		"SIGNUP_MODE": "closed",
+		// Sender of sign-up and password emails, on a domain onboarded to Email Service.
+		"AUTH_EMAIL_FROM": "",
+		// The DOMAINS that public sign-ups may also create addresses on. Leave empty
+		// to make them bring a domain of their own.
+		"SHARED_DOMAINS": "",
+		"MAX_MAILBOXES_PER_USER": "5",
+		// The app's own URL, such as https://inbox.example.com. Set this if the Worker
+		// answers on several hostnames. Changing it disconnects MCP clients.
+		"PUBLIC_ORIGIN": "https://app.mimeus.com"
 	},
 	"send_email": [
 		{
@@ -29,6 +57,39 @@
 			"preview_bucket_name": "agentic-inbox"
 		}
 	],
+	// Shared identity database: tenants, users, mailboxes, addresses, grants,
+	// approvals, delivery receipts and the audit log. Mail itself is not in here.
+	"d1_databases": [
+		{
+			"binding": "IDENTITY_DB",
+			"database_name": "agentic-inbox-identity",
+			"database_id": "05ab0fb9-4527-4bfb-a708-05ad27c4f2b3",
+			"migrations_dir": "migrations"
+		}
+	],
+	// OAuth clients, grants and tokens for MCP. Tokens are stored hashed.
+	"kv_namespaces": [
+		{
+			"binding": "OAUTH_KV",
+			"id": "521cfe7e2fc04bdab51e4921d3700fc0"
+		}
+	],
+	"ratelimits": [
+		{
+			"name": "AUTH_RATE_LIMITER",
+			"namespace_id": "1001",
+			"simple": {
+				"limit": 10,
+				"period": 60
+			}
+		}
+	],
+	// Expires disposable mailboxes and finishes interrupted deletions.
+	"triggers": {
+		"crons": [
+			"*/15 * * * *"
+		]
+	},
 	"ai": {
 		"binding": "AI"
 	},
